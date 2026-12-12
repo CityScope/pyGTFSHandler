@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from ..utils.colors import CB_BLACK, CB_BLUE, CB_PURPLE, CB_SKY, CB_VERMILLION, CB_YELLOW
+from typing import Sequence
 
 
 def bearing_xy(deg):
@@ -47,7 +48,7 @@ def compute_headway(departures, start, end):
     return (g0 ** 2 + np.sum(gaps ** 2)) / (end - start)
 
 
-def plot_network(ax, stop_coords, branches, title, lower_labels=frozenset(), legend=True, alpha=0.85, linewidth=3, lane_offset=0.0):
+def plot_network(ax, stop_coords, branches, title, lower_labels: Sequence[str]=frozenset(), legend: bool=True, alpha: float=0.85, linewidth: int=3, lane_offset: float=0.0) -> None:
     """Draws one or more colored polylines through `stop_coords`, with a
     black dot + label at every stop. `branches`: `[(stop_id_path, color,
     label_or_None), ...]`. `lower_labels`: stop_ids whose label should be
@@ -121,7 +122,7 @@ def plot_network(ax, stop_coords, branches, title, lower_labels=frozenset(), leg
         ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False)
 
 
-def plot_headway_bar(ax, labels, values, colors, title, ylabel="headway (min)", ylim=None, fmt="{:.1f}"):
+def plot_headway_bar(ax, labels: Sequence[str], values, colors, title, ylabel: str="headway (min)", ylim=None, fmt: str="{:.1f}") -> None:
     """A simple annotated bar chart -- one bar per (label, value, color).
 
     Args:
@@ -145,7 +146,7 @@ def plot_headway_bar(ax, labels, values, colors, title, ylabel="headway (min)", 
         ax.spines[spine].set_visible(False)
 
 
-def plot_bearing_correction(fig, ax, bearings_by_shape, shape_colors, reconcile_fn):
+def plot_bearing_correction(fig, ax, bearings_by_shape, shape_colors, reconcile_fn) -> None:
     """One compass circle: every shape's raw `(fwd, bwd)` bearings (faint,
     dashed) and the same after `reconcile_fn` (`_reconcile_fwd_bwd`) forces
     them exactly 180 degrees apart (bold, solid) -- overlaid so the
@@ -187,7 +188,7 @@ def plot_bearing_correction(fig, ax, bearings_by_shape, shape_colors, reconcile_
     fig.legend(handles=handles, loc="upper center", ncol=len(handles), frameon=False, bbox_to_anchor=(0.5, 0.04))
 
 
-def plot_widest_gap_circle(ax, corrected_by_shape, split, shape_colors, bin_color=None):
+def plot_widest_gap_circle(ax, corrected_by_shape, split, shape_colors, bin_color=None) -> None:
     """One compass circle: every shape's corrected `(fwd, bwd)` pair as
     arrows, the widest-gap `split` boundary as a dashed diameter, and the
     two resulting half-circles shaded by bin.
@@ -231,7 +232,7 @@ def plot_widest_gap_circle(ax, corrected_by_shape, split, shape_colors, bin_colo
     ax.axis("off")
 
 
-def plot_widest_gap_compass(ax, bearings_by_shape, title, split_fn, bins_fn):
+def plot_widest_gap_compass(ax, bearings_by_shape, title, split_fn, bins_fn) -> None:
     """A compass circle (N/E/S/W-labeled) with the widest-gap split
     boundary shaded, every shape's bearing(s) plotted and colored by its
     bin, and a small per-shape legend of exact bearings listed below the
@@ -289,7 +290,7 @@ def plot_widest_gap_compass(ax, bearings_by_shape, title, split_fn, bins_fn):
         ax.text(-1.35, y0 - i * 0.16, f"● {shape_id}: {deg_strs}", color=color, fontsize=7.5, va="top", ha="left")
 
 
-def plot_sector_split(ax, bearings_by_label, colors_by_label, split, n_divisions, title, show_labels=False, arrow_scale=1.3, legend=False, direction_ids=None, legend_colors=None):
+def plot_sector_split(ax, bearings_by_label: str, colors_by_label: str, split, n_divisions: int, title, show_labels: bool=False, arrow_scale: float=1.3, legend: bool=False, direction_ids=None, legend_colors=None) -> None:
     """One compass circle divided into `2*n_divisions` shaded sectors,
     with one arrow per `(label, bearing_degrees)` in `bearings_by_label`.
 
@@ -378,7 +379,7 @@ def plot_sector_split(ax, bearings_by_label, colors_by_label, split, n_divisions
         ax.text(0, y0, text, ha="center", va="top", fontsize=8.5)
 
 
-def plot_split_line_network(ax, stop_coords, branches, split_by_stop, title, line_half_len=0.006):
+def plot_split_line_network(ax, stop_coords, branches, split_by_stop, title, line_half_len: float=0.006) -> None:
     """The network (faint), with a dashed local direction-split line
     drawn through every stop that has one. `split_by_stop`: `{stop_id:
     split_angle_degrees_or_None}`.
@@ -412,7 +413,7 @@ def plot_split_line_network(ax, stop_coords, branches, split_by_stop, title, lin
     ax.set_aspect("equal")
 
 
-def plot_mean_point_map(ax, stop_coords, branches, hub_id, mean_points, title, lower_labels=frozenset(), show_stop_labels=True):
+def plot_mean_point_map(ax, stop_coords, branches, hub_id, mean_points, title, lower_labels: Sequence[str]=frozenset(), show_stop_labels: bool=True) -> None:
     """The network (faint) plus, from `hub_id`, a dashed arrow to each
     `(mean_lon, mean_lat)` in `mean_points` -- the average-remaining-point
     each `shape_direction` bearing at the hub actually points to.
@@ -480,7 +481,7 @@ def plot_mean_point_map(ax, stop_coords, branches, hub_id, mean_points, title, l
     ax.legend(loc="upper left", bbox_to_anchor=(1.02, 1), frameon=False)
 
 
-def plot_departure_timeline(ax, groups, title):
+def plot_departure_timeline(ax, groups, title) -> None:
     """A compact horizontal timeline: one row of tick marks per `(label,
     color, departure_seconds, y_lo, y_hi)` in `groups`.
 
@@ -500,3 +501,76 @@ def plot_departure_timeline(ax, groups, title):
     ax.set_title(title)
     for spine in ("top", "right", "left"):
         ax.spines[spine].set_visible(False)
+
+
+def _gtfs_folder(directory) -> "Path":
+    """Create ``directory`` and return it as a ``Path``."""
+    from pathlib import Path
+
+    out = Path(directory)
+    out.mkdir(parents=True, exist_ok=True)
+    return out
+
+
+def _write_table(out, name: str, rows: list) -> None:
+    """Write ``rows`` (a list of dicts with the same keys) as the GTFS text file ``name`` in the folder ``out``."""
+    import csv
+
+    with open(out / name, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def write_shape_test_feed(directory) -> "Path":
+    """Write the small "Y"-shaped synthetic feed (six stops, four frequency-based trips on one route) and return its folder.
+
+    T1 and T3 run outbound (S1 towards S4 and S6); T2 and T4 are their exact reverse. S2 and S3 are visited by all four trips.
+
+    Args:
+        directory: Folder to create (and fill with the GTFS text files).
+
+    Returns:
+        The folder, ready for ``Feed(...)``.
+    """
+    out = _gtfs_folder(directory)
+    coords = {"S1": (40.02, -3.69), "S2": (40.01, -3.71), "S3": (40.00, -3.70), "S4": (40.01, -3.695), "S5": (39.99, -3.70), "S6": (39.98, -3.70)}
+    seqs = {"T1": "S1 S2 S3 S4", "T2": "S4 S3 S2 S1", "T3": "S1 S2 S3 S5 S6", "T4": "S6 S5 S3 S2 S1"}
+    headway = {"T1": 600, "T2": 600, "T3": 900, "T4": 900}
+    _write_table(out, "agency.txt", [{"agency_id": "A", "agency_name": "Example", "agency_url": "https://example.org", "agency_timezone": "UTC"}])
+    _write_table(out, "calendar.txt", [{"service_id": "SVC", **{d: 1 for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}, "start_date": "20240101", "end_date": "20261231"}])
+    _write_table(out, "routes.txt", [{"route_id": "R1", "route_short_name": "L1", "route_long_name": "Shape Test Line", "route_type": 3}])
+    _write_table(out, "stops.txt", [{"stop_id": k, "stop_name": f"Stop {k[1:]}", "stop_lat": v[0], "stop_lon": v[1]} for k, v in coords.items()])
+    _write_table(out, "trips.txt", [{"route_id": "R1", "service_id": "SVC", "trip_id": t, "direction_id": 0 if t in ("T1", "T3") else 1} for t in seqs])
+    _write_table(out, "stop_times.txt", [{"trip_id": t, "arrival_time": f"00:{2 * i:02d}:00", "departure_time": f"00:{2 * i:02d}:00", "stop_id": sid, "stop_sequence": i + 1}
+                                         for t, seq in seqs.items() for i, sid in enumerate(seq.split())])
+    _write_table(out, "frequencies.txt", [{"trip_id": t, "start_time": "07:00:00", "end_time": "09:00:00", "headway_secs": h, "exact_times": 0} for t, h in headway.items()])
+    return out
+
+
+def write_direction_issue_feed(directory) -> "Path":
+    """Write the small synthetic feed that forces a real ``direction_id`` conflict (four trips on one route, stops S1-S9) and return its folder.
+
+    T1 runs S1 to S7 along a straight line; T2 shares S1 and S2, detours north through S8 and S9 and comes back along S7, S6, S5; T3 and T4 are the
+    reverse of T1 and T2. S2 and S6 are both four-trip stops that cannot be given one consistent direction.
+
+    Args:
+        directory: Folder to create (and fill with the GTFS text files).
+
+    Returns:
+        The folder, ready for ``Feed(...)``.
+    """
+    out = _gtfs_folder(directory)
+    write = lambda name, rows: _write_table(out, name, rows)  # noqa: E731
+
+    seqs = {"T1": "S1 S2 S3 S4 S5 S6 S7", "T2": "S1 S2 S8 S9 S7 S6 S5", "T3": "S7 S6 S5 S4 S3 S2 S1", "T4": "S5 S6 S7 S9 S8 S2 S1"}
+    coords = {f"S{i + 1}": (0.0, float(i)) for i in range(7)} | {"S8": (1.0, 1.0), "S9": (1.0, 6.0)}
+    write("agency.txt", [{"agency_id": "A", "agency_name": "Example", "agency_url": "https://example.org", "agency_timezone": "UTC"}])
+    write("calendar.txt", [{"service_id": "SVC", **{d: 1 for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}, "start_date": "20240101", "end_date": "20261231"}])
+    write("routes.txt", [{"route_id": "R1", "route_short_name": "L1", "route_long_name": "Direction Issue Line", "route_type": 3}])
+    write("stops.txt", [{"stop_id": k, "stop_name": f"Stop {k[1:]}", "stop_lat": v[0], "stop_lon": v[1]} for k, v in coords.items()])
+    write("trips.txt", [{"route_id": "R1", "service_id": "SVC", "trip_id": t} for t in seqs])
+    write("stop_times.txt", [{"trip_id": t, "arrival_time": f"00:{2 * i:02d}:00", "departure_time": f"00:{2 * i:02d}:00", "stop_id": sid, "stop_sequence": i + 1}
+                             for t, seq in seqs.items() for i, sid in enumerate(seq.split())])
+    write("frequencies.txt", [{"trip_id": t, "start_time": "07:00:00", "end_time": "09:00:00", "headway_secs": 600, "exact_times": 0} for t in seqs])
+    return out

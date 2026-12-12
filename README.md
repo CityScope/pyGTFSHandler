@@ -1,5 +1,26 @@
 # pyGTFSHandler
 
+Fast GTFS handling: feeds, headways, speeds and maps.
+
+```bash
+pip install "pygtfshandler @ git+https://github.com/CityScope/pyGTFSHandler.git"
+```
+
+## Try it
+
+Nothing to install: each notebook installs the package and downloads its data on Google Colab.
+
+| Notebook | |
+|---|---|
+| Cambridge, Massachusetts, USA -- full example | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/cambridge_massachusetts_usa_example.ipynb) |
+| Direction clustering and headway a Y-shaped worked example | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/direction_and_headway_methodology.ipynb) |
+| Direction & headway methodology | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/direction_conflicts.ipynb) |
+| Quickstart | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/quickstart.ipynb) |
+
+Documentation and API reference: https://cityscope.github.io/pyGTFSHandler/
+
+---
+
 **A Python package to download, load, and pre-process GTFS public transport timetable files, built on [Polars](https://pola.rs) for speed.**
 
 `pyGTFSHandler` loads one or more [GTFS](https://gtfs.org/) (General Transit Feed Specification) static feeds into a single, denormalized `Feed` object and gives you:

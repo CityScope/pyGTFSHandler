@@ -229,7 +229,7 @@
   // one of speed/headway coloring, or none.
   var MODE_OPTIONS = [
     { key: "none", label: "None" },
-    { key: "speed", label: "\U0001F3CE️ Speed" },
+    { key: "speed", label: "\uD83C\uDFCE\uFE0F Speed" },
     { key: "headway", label: "⏱️ Headway" },
   ];
 

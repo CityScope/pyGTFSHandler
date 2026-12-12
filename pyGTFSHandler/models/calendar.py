@@ -99,9 +99,9 @@ class Calendar:
         lat: float | None = None,
         service_ids: Optional[List[str]] | None = None,
         check_files:bool=False,
-        min_file_id=0,
+        min_file_id: int=0,
         collision_registry=None,
-    ):
+    ) -> None:
         """
         A class to manage GTFS calendar data, allowing filtering of active services
         by date using calendar.txt and calendar_dates.txt files.
@@ -190,7 +190,7 @@ class Calendar:
             self.service_ids = service_ids
 
     def _read_calendar(
-        self, paths, service_ids: Optional[List[str]], check_files=False, min_file_id=0, collision_registry=None
+        self, paths, service_ids: Optional[List[str]], check_files: bool=False, min_file_id: int=0, collision_registry=None
     ) -> Optional[pl.LazyFrame]:
         """
         Reads the calendar.txt files from all paths using io.read_csv_list.
@@ -258,7 +258,7 @@ class Calendar:
         return calendar
 
     def _read_calendar_dates(
-        self, paths, service_ids: Optional[List[str]], check_files=False, min_file_id=0, collision_registry=None
+        self, paths, service_ids: Optional[List[str]], check_files: bool=False, min_file_id: int=0, collision_registry=None
     ) -> Optional[pl.LazyFrame]:
         """
         Reads the calendar_dates.txt files from all paths using io.read_csv_list.
@@ -744,7 +744,7 @@ class Calendar:
 
         return result
 
-    def add_holidays_and_weekends(self, data, lon, lat, needs_holiday: bool = True):
+    def add_holidays_and_weekends(self, data, lon: float, lat: float, needs_holiday: bool = True):
         """Adds `weekend` (always, purely from `weekday`, no network) and,
         when `needs_holiday` is True, `holiday` (requires an external
         country/subdivision lookup + holiday-calendar fetch via `utils`).

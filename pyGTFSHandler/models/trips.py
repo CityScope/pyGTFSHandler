@@ -50,9 +50,9 @@ class Trips:
         trip_ids: Optional[List[str]] = None,
         route_ids: Optional[List[str] | pl.LazyFrame | pl.DataFrame] = None,
         check_files:bool=False,
-        min_file_id=0,
+        min_file_id: int=0,
         collision_registry=None,
-    ):
+    ) -> None:
         """
         Initializes the Trips class by reading and filtering the trips data.
 
@@ -84,8 +84,8 @@ class Trips:
         service_ids: Optional[List[str]],
         trip_ids: Optional[List[str]],
         route_ids: Optional[List[str]],
-        check_files=False,
-        min_file_id=0,
+        check_files: bool=False,
+        min_file_id: int=0,
         collision_registry=None,
     ) -> pl.LazyFrame:
         """

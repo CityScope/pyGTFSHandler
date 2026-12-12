@@ -3,8 +3,8 @@
 Runnable Jupyter notebooks from the [`examples/`](https://github.com/GeomaticsCaminosUPM/pyGTFSHandler/tree/main/examples)
 directory, rendered in place below.
 
-- **[Quickstart](quickstart.ipynb)** — loads small local GTFS feeds bundled
-  in the repo (`examples/test_files/sevilla`), runs offline. Covers building
+- **[Quickstart](quickstart.ipynb)** — builds a small synthetic GTFS feed
+  in code, runs offline. Covers building
   a `Feed`, the interactive `route_map`, and stop/edge-level speed and
   headway analysis.
 - **[Cambridge, Massachusetts, USA — full example](cambridge_massachusetts_usa_example.ipynb)** —
@@ -16,7 +16,7 @@ directory, rendered in place below.
 - **[Direction clustering and headway: a Y-shaped worked example](direction_and_headway_methodology.ipynb)** —
   why `route_id`-based headway is unreliable and geometric,
   direction-based headway is not; how direction clustering works; the
-  headway formula; and a real-feed (Sevilla) headway map. Companion to the
+  headway formula; and a headway map. Companion to the
   [Direction & headway methodology](../methodology/direction-headway.md) docs page.
 - **[Direction & headway methodology](direction_conflicts.ipynb)** — how
   `direction_id` is derived from geometry alone (reconciling forward/backward

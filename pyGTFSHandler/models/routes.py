@@ -58,9 +58,9 @@ class Routes:
         route_ids: Optional[List[str] | pl.LazyFrame | pl.DataFrame] = None,
         route_types: Optional[List[int]] = None,
         check_files:bool=False,
-        min_file_id=0,
+        min_file_id: int=0,
         collision_registry=None,
-    ):
+    ) -> None:
         """
         Initializes the Routes class by reading and filtering the routes data.
 
@@ -87,7 +87,7 @@ class Routes:
             self.route_ids = None
             
     def _read_routes(
-        self, paths, route_ids: Optional[List[str]], route_types: Optional[List[int]], check_files=False, min_file_id=0, collision_registry=None
+        self, paths, route_ids: Optional[List[str]], route_types: Optional[List[int]], check_files: bool=False, min_file_id: int=0, collision_registry=None
     ) -> pl.LazyFrame:
         """
         Reads the routes data from one or more `routes.txt` files and applies optional filters.

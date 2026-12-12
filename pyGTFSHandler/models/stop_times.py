@@ -141,9 +141,9 @@ class StopTimes(FrequenciesMixin):
         stop_ids: Optional[List[str] | pl.DataFrame | pl.LazyFrame] = None,
         trip_ids: Optional[List[str]] = None,
         check_files:bool=False,
-        min_file_id=0,
+        min_file_id: int=0,
         collision_registry=None,
-    ):
+    ) -> None:
         """
         Initializes the StopTimes instance and runs the processing pipeline.
 
@@ -303,7 +303,7 @@ class StopTimes(FrequenciesMixin):
         self.trips_lf = trips
 
     def _read_stop_times(
-        self, paths, trip_ids: Optional[List[str]] = None, check_files=False, min_file_id=0, collision_registry=None
+        self, paths, trip_ids: Optional[List[str]] = None, check_files: bool=False, min_file_id: int=0, collision_registry=None
     ) -> pl.LazyFrame:
         """
         Reads and preprocesses `stop_times.txt` files into a Polars LazyFrame.

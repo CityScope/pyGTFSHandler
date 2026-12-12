@@ -76,7 +76,7 @@ class TransitLandDownloader(BaseGTFSDownloader):
     #: Maximum number of feeds the API returns per page.
     MAX_PAGE_SIZE = 100
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None) -> None:
         """Initialize the client.
 
         Args:

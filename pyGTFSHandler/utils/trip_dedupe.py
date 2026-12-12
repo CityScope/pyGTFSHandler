@@ -81,7 +81,8 @@ class ServiceDays:
 
     _DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
-    def __init__(self, calendar: Optional[pl.LazyFrame], exceptions: Optional[pl.LazyFrame]):
+    def __init__(self, calendar: Optional[pl.LazyFrame], exceptions: Optional[pl.LazyFrame]) -> None:
+        """Index the calendar and calendar exceptions to compare the service days of trips."""
         self._cal: Dict[str, Tuple[Tuple[int, ...], int, int]] = {}
         if calendar is not None:
             cols = [c for c in self._DAYS if c in calendar.collect_schema().names()]

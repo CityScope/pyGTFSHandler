@@ -47,7 +47,7 @@ import shutil
 import unicodedata
 import copy
 
-def parse_date(d):
+def parse_date(d) -> str:
     """
     Parse a date from various formats and return an int in YYYYMMDD format.
 

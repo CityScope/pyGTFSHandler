@@ -51,7 +51,7 @@ class BaseGTFSDownloader(ABC):
     #: `GTFSFeedMetadata.source` this downloader produces.
     SOURCE_NAME: str = ""
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None) -> None:
         """Initialize the downloader with an API key.
 
         Args:

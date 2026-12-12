@@ -35,7 +35,7 @@ import polars as pl
 import geopandas as gpd
 import pandas as pd
 from pathlib import Path
-from typing import Union, List, Optional
+from typing import Sequence, Union, List, Optional
 from ..utils import gtfs_checker
 from ..utils import io
 from ..utils import geo_polars
@@ -103,7 +103,7 @@ class Stops:
         check_files:bool=False,
         min_file_id:int=0,
         collision_registry=None,
-    ):
+    ) -> None:
         """
         Initialize Stops instance and load GTFS stops from one or more files.
 
@@ -160,7 +160,7 @@ class Stops:
         self.mean_lat = mean_coords["mean_lat"][0]
 
     def _read_stops(
-        self, paths, stop_ids: Union[List[str], None] = None, check_files=False, min_file_id=0, collision_registry=None
+        self, paths, stop_ids: Union[List[str], None] = None, check_files: bool=False, min_file_id: int=0, collision_registry=None
     ) -> pl.LazyFrame:
         """
         Read GTFS stops.txt files and filter by stop IDs if provided.
@@ -325,7 +325,7 @@ class Stops:
         return final_lf, gdf
 
     @staticmethod
-    def _complete_linkage_labels(lat, lon, component_labels, distance: float, parent=None, max_cluster_input: int = 6000):
+    def _complete_linkage_labels(lat: float, lon: float, component_labels: Sequence[str], distance: float, parent=None, max_cluster_input: int = 6000):
         """Split transitive components so that NO two stops in a group are farther apart than `distance` meters.
 
         Inside each connected component (a chain of stops each within `distance` of the next) stops are clustered with
@@ -351,13 +351,13 @@ class Stops:
         out = np.empty(len(lat), dtype=np.int64)
         counter = [0]
 
-        def xy(idx):
+        def xy(idx: int):
             lat0 = float(np.mean(lat[idx]))
             return np.column_stack(
                 [(lon[idx] - lon[idx].mean()) * 111_320.0 * np.cos(np.radians(lat0)), (lat[idx] - lat[idx].mean()) * 110_574.0]
             )
 
-        def cluster(idx):
+        def cluster(idx: int) -> None:
             if len(idx) == 1:
                 out[idx] = counter[0]
                 counter[0] += 1

@@ -79,7 +79,8 @@ def download_extract(geofabrik_path: str, dest, chunk: int = 1 << 20) -> Path:
 class OsmData:
     """Public-transport objects of a PBF extract inside `bbox` = (south, west, north, east). See the module docstring."""
 
-    def __init__(self, pbf, bbox: Sequence[float], cache=None):
+    def __init__(self, pbf, bbox: Sequence[float], cache=None) -> None:
+        """Open a Geofabrik ``.pbf`` extract and restrict reads to ``bbox``."""
         self.pbf, self.bbox = Path(pbf), tuple(float(x) for x in bbox)
         if not self.pbf.is_file():
             raise FileNotFoundError(f"OSM extract not found: {self.pbf} (download_extract() fetches Geofabrik files)")

@@ -164,7 +164,7 @@ def reorganize_service_ids(trips):
     return rename_service_ids.collect().lazy()
 
 
-def historic_stack(paths, new_path, aoi=None):
+def historic_stack(paths, new_path, aoi=None) -> None:
     """Merge several dated versions of one feed into a single feed in ``new_path`` (ids unified, services renamed).
 
     Args:

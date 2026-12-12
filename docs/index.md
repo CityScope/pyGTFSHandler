@@ -57,3 +57,15 @@ headway = feed.get_headway_at_stops(
 `feed.lf` is a single Polars `LazyFrame` joining `stops.txt`, `stop_times.txt`, `trips.txt`, `routes.txt`, `calendar.txt`/`calendar_dates.txt` and `shapes.txt` into one denormalized schedule table, ready for your own analysis.
 
 See the [Examples](examples/index.md) section for complete, runnable notebooks, the [API Reference](api/index.md) for the full class/method documentation, and [Methodology](methodology/index.md) for the math behind the non-obvious parts of the library (calendar resolution, frequency expansion, and the direction/headway algorithms).
+
+## Interactive maps
+
+Made with `docs/make_maps.py`: the Seville metro (a real feed) and a tiny feed built to have a direction conflict.
+
+**Routes and stops** (`route_map`): click a route or a stop.
+
+<iframe src="maps/route_map.html" title="Route map" style="width:100%;height:420px;border:1px solid #d8dde3;border-radius:6px"></iframe>
+
+**Direction conflicts** (`conflict_map`): stops where the geometry disagrees with the direction ids.
+
+<iframe src="maps/conflict_map.html" title="Conflict map" style="width:100%;height:420px;border:1px solid #d8dde3;border-radius:6px"></iframe>

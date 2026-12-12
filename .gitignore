@@ -134,3 +134,20 @@ api_keys.json
 # coding-agent session files
 .claude/
 CLAUDE.local.md
+
+# --- auto-added: caches / build artifacts ---
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+*cache/
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.DS_Store
+Thumbs.db
