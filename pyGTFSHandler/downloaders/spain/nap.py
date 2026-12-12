@@ -115,7 +115,7 @@ class NAPDownloader(BaseGTFSDownloader):
     API_KEY_ENV_VAR = "NAP_API_KEY"
     SOURCE_NAME = "nap_es"
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None) -> None:
         """Initialize the client.
 
         Args:

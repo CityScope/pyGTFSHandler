@@ -60,7 +60,7 @@ LEVEL_OF_SERVICES = [
     "F",
 ]
 
-def most_frequent_row_range(values, bins=5):
+def most_frequent_row_range(values, bins: int=5):
     """Indices of the most common level among the values (values under half the 90th percentile are ignored), binned into
     ``bins`` levels.
 
@@ -116,7 +116,7 @@ def most_frequent_row_range(values, bins=5):
 
     return indices_in_range.tolist()
 
-def most_frequent_row_index(values, bins=5):
+def most_frequent_row_index(values, bins: int=5):
     """The most typical row: the middle row of the longest run of the most common level (see
     :func:`most_frequent_row_range`).
 

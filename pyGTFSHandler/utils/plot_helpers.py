@@ -17,7 +17,7 @@ import matplotlib.patches as mpatches
 
 
 
-def service_intensity(service_intensity):
+def service_intensity(service_intensity) -> None:
     # Convert to pandas if it's Polars
     """Bar chart of the service per day (weekends and holidays hatched).
 

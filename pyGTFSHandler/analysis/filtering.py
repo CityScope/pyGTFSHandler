@@ -471,7 +471,7 @@ class FeedFilteringMixin:
             delete_last_stop
         ) 
     
-    def calendar_new_end_date(self, new_end_date: datetime | date, file_id: int | None = None, gtfs_name: str | None = None):
+    def calendar_new_end_date(self, new_end_date: datetime | date, file_id: int | None = None, gtfs_name: str | None = None) -> None:
         """Overwrites `end_date` in `self.calendar.lf` (calendar.txt rows), in place.
 
         Useful for extending/truncating a feed's validity window (e.g.
@@ -511,7 +511,7 @@ class FeedFilteringMixin:
                     pl.lit(end_date).alias("end_date")
                 )
 
-    def calendar_new_start_date(self, new_start_date: datetime | date, file_id: int | None = None, gtfs_name: str | None = None):
+    def calendar_new_start_date(self, new_start_date: datetime | date, file_id: int | None = None, gtfs_name: str | None = None) -> None:
         """Overwrites `start_date` in `self.calendar.lf` (calendar.txt rows), in place.
 
         Mirror of `calendar_new_end_date` for the start of the validity

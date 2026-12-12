@@ -72,7 +72,7 @@ class MobilityDatabaseDownloader(BaseGTFSDownloader):
     API_KEY_ENV_VAR = "MOBILITY_DATABASE_REFRESH_TOKEN"
     SOURCE_NAME = "mobility_database"
 
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: Optional[str] = None) -> None:
         """Initialize the client and obtain an initial access token.
 
         Args:

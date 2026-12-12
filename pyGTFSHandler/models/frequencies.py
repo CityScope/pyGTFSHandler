@@ -26,7 +26,7 @@ class FrequenciesMixin:
     frequency-to-stop_times expansion logic."""
 
     def _read_frequencies(
-        self, paths, trip_ids: Optional[List[str]] = None, check_files=False, min_file_id=0, collision_registry=None
+        self, paths, trip_ids: Optional[List[str]] = None, check_files: bool=False, min_file_id: int=0, collision_registry=None
     ) -> Optional[pl.LazyFrame]:
         """
         Reads and processes GTFS `frequencies.txt` files from all available paths.

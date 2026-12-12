@@ -41,7 +41,7 @@ class MobilityDatabaseCatalog(BaseGTFSDownloader):
     SOURCE_NAME = "mobility_database_catalog"
     API_KEY_ENV_VAR = ""
 
-    def __init__(self, cache_dir: Optional[str] = None, max_age_days: float = 7.0):
+    def __init__(self, cache_dir: Optional[str] = None, max_age_days: float = 7.0) -> None:
         """Args:
             cache_dir: Folder for the cached catalog (`feeds_v2.csv`). Default: `$PYGTFSHANDLER_CACHE_DIR/mobility_database`.
             max_age_days: Download the catalog again when the cached copy is older than this.
