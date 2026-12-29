@@ -4,8 +4,9 @@
 Overpass is meant for small queries; a whole metro area (thousands of route relations) belongs on disk. The study already downloads
 Geofabrik extracts for the street network (`city_science_network/streets/<region>.osm.pbf`); this module reads the SAME files:
 
-    from pyGTFSHandler.downloaders.utils.osm_extract import OsmData, download_extract
-    pbf = download_extract("europe/andorra-latest.osm.pbf", "streets/andorra.osm.pbf")      # skipped when the file exists
+    from pyGTFSHandler.downloaders.utils.osm_extract import OsmData
+    from pygeofeatures.osm import fetch_extract
+    pbf = fetch_extract("europe/andorra-latest.osm.pbf", "streets/andorra.osm.pbf")      # skipped when the file exists
     osm = OsmData(pbf, bbox=(south, west, north, east), cache="cache/osm/coverage_check")
     osm.routes        # DataFrame: id, route, ref, name, operator, network, interval, opening_hours, from_, to, minx, miny, maxx, maxy (bounds)
     osm.stations      # railway=station/halt/tram_stop, public_transport=station+train: osm_id, name, railway, station, network, lat, lon
@@ -30,7 +31,11 @@ from typing import Dict, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-GEOFABRIK = "https://download.geofabrik.de/"
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import os
+
 ROUTE_TYPES = ("bus", "trolleybus", "tram", "subway", "light_rail", "train", "monorail", "ferry", "share_taxi")
 _KV = re.compile(r'"((?:[^"\\]|\\.)*)"=>"((?:[^"\\]|\\.)*)"')
 
@@ -49,41 +54,14 @@ def parse_tags(other_tags: Optional[str]) -> Dict[str, str]:
     return {k: v.replace('\\"', '"') for k, v in _KV.findall(other_tags)}
 
 
-def download_extract(geofabrik_path: str, dest, chunk: int = 1 << 20) -> Path:
-    """Download `https://download.geofabrik.de/<geofabrik_path>` to `dest` unless it already exists (streamed, atomic rename).
-
-    Args:
-        geofabrik_path: Path on download.geofabrik.de, e.g. ``europe/spain-latest.osm.pbf``.
-        dest: Local file.
-        chunk: Download chunk size in bytes.
-
-    Returns:
-        The local file.
-    """
-    import requests
-
-    dest = Path(dest)
-    if dest.is_file() and dest.stat().st_size > 0:
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with requests.get(GEOFABRIK + geofabrik_path.lstrip("/"), stream=True, timeout=120) as r:
-        r.raise_for_status()
-        with open(tmp, "wb") as fh:
-            for part in r.iter_content(chunk):
-                fh.write(part)
-    tmp.replace(dest)
-    return dest
-
-
 class OsmData:
     """Public-transport objects of a PBF extract inside `bbox` = (south, west, north, east). See the module docstring."""
 
-    def __init__(self, pbf, bbox: Sequence[float], cache=None) -> None:
+    def __init__(self, pbf: str | os.PathLike, bbox: Sequence[float], cache: str | os.PathLike | None = None) -> None:
         """Open a Geofabrik ``.pbf`` extract and restrict reads to ``bbox``."""
         self.pbf, self.bbox = Path(pbf), tuple(float(x) for x in bbox)
         if not self.pbf.is_file():
-            raise FileNotFoundError(f"OSM extract not found: {self.pbf} (download_extract() fetches Geofabrik files)")
+            raise FileNotFoundError(f"OSM extract not found: {self.pbf} (pygeofeatures.osm.fetch_extract downloads Geofabrik files)")
         st = self.pbf.stat()
         key = hashlib.md5(f"{self.pbf.resolve()}|{st.st_size}|{st.st_mtime_ns}|{self.bbox}".encode()).hexdigest()
         cfile = Path(cache) / f"osm_{key}.pkl" if cache else None

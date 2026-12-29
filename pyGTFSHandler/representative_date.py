@@ -10,7 +10,7 @@ date's service is actually full/typical, and one that can be dominated by
 many small/seasonal calendars while a metro area's dominant,
 highest-stop-density agency has zero calendar coverage that day at all
 (this is exactly what caused Boston/San Francisco stops to vanish -- see
-`transitlos.stops.download_and_prepare_stops`'s module docstring).
+`transitlos.transit.stops.download_and_prepare_stops`'s module docstring).
 """
 
 from __future__ import annotations
@@ -22,139 +22,14 @@ import numpy as np
 import polars as pl
 from datetime import date as date_cls
 
+from typing import TYPE_CHECKING
 
-def select_representative_date(
-    calendar,
-    trips_lf: pl.LazyFrame,
-    stop_times_lf: pl.LazyFrame,
-    stops_lf: pl.LazyFrame,
-    start_date: date,
-    end_date: date,
-    date_type: Optional[str] = "weekday",
-    routes_lf: Optional[pl.LazyFrame] = None,
-    route_types: Optional[list] = None,
-    max_candidate_weeks: int = 60,
-    lon: Optional[float] = None,
-    lat: Optional[float] = None,
-) -> Optional[date]:
-    """Picks the single most "typical" real service date in `[start_date,
-    end_date]`.
+if TYPE_CHECKING:  # annotations only
+    from .models.calendar import Calendar
 
-    Algorithm (per the exact user spec):
 
-    1. Stops are already grouped into `parent_station` clusters upstream
-       (via `Stops.load(stop_group_distance=...)`) -- `stops_lf` is used
-       only to map `stop_id -> parent_station`, no grouping happens here.
-    2. For every (date, parent_station) pair in the window, compute the
-       count of *distinct departure times* of trips serving that station on
-       that date ("unique time" -- dedupes exact duplicate/erroneous
-       double-entries at the same timestamp). This is done in one
-       vectorized pass over the whole window: build the set of real
-       (service_id, parent_station, departure_time) "visit" tuples once,
-       get each service_id's per-date active/inactive status once (via
-       `Calendar.get_services_in_date_range`, itself vectorized rather than
-       a per-date Python loop), then join/explode the two -- never a
-       per-candidate-date `.collect()`.
-    3. Per date, take the MEDIAN of that per-parent-station distinct-time
-       count across every parent station with any service that date --
-       this is the date's raw score.
-    4. Dates are grouped into Monday-Sunday ISO weeks. `date_type` (see
-       `Calendar.VALID_DATE_TYPES`) determines which days of a week are
-       "valid" (e.g. `"weekday"` -> Mon-Fri only, a single weekday name ->
-       just that one day, `None` -> every day).
-    5. Per week, take the MEDIAN of its valid days' raw scores -> the
-       week's score.
-    6. The week with the highest score wins (earliest week breaks ties).
-    7. Within the winning week, return the single valid day with the
-       *highest* raw score (most services) -- ties broken by earliest date.
-
-    Args:
-        calendar: `pyGTFSHandler.models.calendar.Calendar` instance (its
-            `get_services_in_date_range` is reused rather than
-            reimplemented -- it's already a real, vectorized way to expand
-            a date range to per-date active service_ids in bulk).
-        trips_lf: `trip_id`, `service_id`, `route_id` columns.
-        stop_times_lf: `trip_id`, `stop_id`, `departure_time` columns
-            (departure_time as the 0-24h seconds-of-day int this codebase
-            normalizes to; day_offset/overnight precision is intentionally
-            *not* modeled here -- see note below).
-        stops_lf: `stop_id`, `parent_station` columns.
-        start_date: Lower bound (inclusive) of the search window.
-        end_date: Upper bound (inclusive) of the search window.
-        date_type: Passed to `Calendar.filter_by_date_type` semantics (via
-            `get_services_in_date_range`) to decide which weekdays count as
-            "valid" within a week. `None` = every day.
-        routes_lf: Optional `route_id`, `route_type` frame. If given
-            together with `route_types`, trips are pre-filtered to only
-            those route types before counting visits -- a cheap, natural
-            extension of the old function's unused `route_types` param
-            now that trip-level data is loaded anyway.
-        route_types: Optional route type filter, only applied if
-            `routes_lf` is also given.
-        lon: Longitude of the location used to look up public holidays (Feed passes the centroid of all
-            stops). With no holiday/weekend `date_type`, holidays are excluded.
-        lat: Latitude of that location (see `lon`).
-        max_candidate_weeks: If the window spans more ISO weeks than this,
-            weeks are evenly subsampled (not the first N) before scoring,
-            matching the old function's `max_candidates` intent of not
-            turning a multi-year calendar range into an unbounded scan.
-            Each week that *is* evaluated is still scored exactly (no
-            per-day subsampling within an evaluated week).
-
-    Returns:
-        The representative `datetime.date`, or `None` if the window is
-        empty/invalid. If the window has zero real service at all, a
-        best-effort date is still returned (least-bad among whatever was
-        evaluated) rather than raising -- callers that need to detect "no
-        real service" should inspect the surrounding calendar bounds
-        themselves, matching the old function's contract.
-
-    Note on day_offset/overnight trips: like the old proxy this scores
-    against each stop_time's *nominal* `service_date` weekday pattern, not
-    the day_offset-adjusted real calendar date `Feed._filter_by_date`
-    resolves at query time -- acceptable here because this function only
-    needs to rank *whole days* against each other by service volume, not
-    resolve any individual stop_time's exact real-world date.
-    """
-    if start_date is None or end_date is None or start_date > end_date:
-        return None
-
-    # --- 0. Two-phase bound to `max_candidate_weeks` BEFORE the expensive
-    # visits join happens. `Calendar.get_services_in_date_range` expands
-    # every day in `[start_date, end_date]` to its active service_ids --
-    # that alone is cheap (no trip-level data involved) even across a
-    # multi-year range. What is NOT cheap is joining that against the real
-    # per-station visit tuples: cost is proportional to (candidate days) x
-    # (avg active service_ids/day) x (avg visits/service), which for a
-    # multi-year unbounded range is large enough to OOM a memory-
-    # constrained machine.
-    #
-    # So: phase A does ONE cheap full-range `get_services_in_date_range`
-    # call and uses `len(service_ids)` per day (the OLD algorithm's proxy
-    # score -- cheap, no join) purely to pick which `max_candidate_weeks`
-    # weeks are worth scoring accurately. This matters for real multi-feed
-    # metros where different agencies' `calendar.txt` validity windows
-    # don't overlap and can be narrow relative to the full calendar span
-    # (e.g. San Francisco's Muni feed is only valid ~5.5 months out of a
-    # 7-year unbounded calendar range) -- a naive evenly-spaced week
-    # subsample across the whole span can easily land entirely outside a
-    # dominant agency's real window and never discover it. Ranking ALL
-    # weeks by this cheap coarse score first, then only doing the accurate
-    # (phase B) distinct-departure-time scoring on the top-scoring weeks,
-    # keeps the real algorithm's fidelity while still bounding total cost.
-    per_date_all = calendar.get_services_in_date_range(start_date, end_date, date_type=None)
-    if per_date_all.is_empty():
-        return None
-
-    # ISO (year, week) per date -- plain Python over the date list (one
-    # tuple per calendar day in range, cheap: no polars/joins involved).
-    dates_list = per_date_all["date"].to_list()
-    iso_weeks = [d.isocalendar()[:2] for d in dates_list]
-    per_date_all = per_date_all.with_columns(
-        pl.Series("iso_year", [w[0] for w in iso_weeks]),
-        pl.Series("iso_week", [w[1] for w in iso_weeks]),
-    )
-
+def _shortlist_weeks(iso_weeks: list[tuple[int, int]], max_candidate_weeks: int, per_date_all: pl.DataFrame) -> pl.DataFrame:
+    """Keep the weeks with the most services when there are too many."""
     n_weeks = len(set(iso_weeks))
     if n_weeks > max_candidate_weeks:
         coarse_scores = (
@@ -162,7 +37,7 @@ def select_representative_date(
             .with_columns(pl.col("service_ids").list.len().alias("coarse_score"))
             .group_by(["iso_year", "iso_week"])
             .agg(pl.col("coarse_score").median().alias("week_coarse_score"))
-            .sort("week_coarse_score", descending=True)
+            .sort(["week_coarse_score", "iso_year", "iso_week"], descending=[True, False, False])
             .head(max_candidate_weeks)
             .collect()
         )
@@ -171,10 +46,11 @@ def select_representative_date(
         )
     else:
         per_date = per_date_all
+    return per_date
 
-    if per_date.is_empty():
-        return None
 
+def _valid_dates(date_type: Optional[str], lon: Optional[float], lat: Optional[float], calendar: Calendar, per_date: pl.DataFrame) -> set[date] | None:
+    """Dates matching ``date_type``, preferring those without calendar exceptions."""
     # Which days are "valid" for the requested date_type (weekday/weekend/
     # a single named weekday/etc). Only valid days feed into a week's
     # median (step 5); every day still gets a raw score (step 3).
@@ -200,7 +76,7 @@ def select_representative_date(
     else:
         valid_dates = set(per_date["date"].to_list())
 
-    # 2026-11-13: a typical day is EITHER a holiday OR a normal day, never a mix. A date on which `calendar_dates.txt` changes the regular
+    # A typical day is EITHER a holiday OR a normal day, never a mix. A date on which `calendar_dates.txt` changes the regular
     # `calendar.txt` service (a feed's own holidays, e.g. 25 December running the Sunday service on top of the Monday-Saturday one, special
     # events, strikes) is not a typical day: excluded unless off-days were asked for. Feeds whose whole schedule is in calendar_dates.txt
     # (no calendar.txt rows) are left to the public-holiday lookup above; if every date has exceptions nothing is excluded.
@@ -225,7 +101,11 @@ def select_representative_date(
         # caller-supplied date_type that happens to match nothing in a
         # short window still gets a best-effort date.
         valid_dates = set(per_date["date"].to_list())
+    return valid_dates
 
+
+def _station_visits(trips_lf: pl.LazyFrame, routes_lf: Optional[pl.LazyFrame], route_types: Optional[list], stop_times_lf: pl.LazyFrame, stops_lf: pl.LazyFrame) -> pl.DataFrame:
+    """Unique (service, station, departure time) visits."""
     # --- 2. Real (service_id, parent_station, departure_time) visits -----
     trips = trips_lf.select(
         [pl.col("trip_id"), pl.col("service_id").cast(pl.Utf8), pl.col("route_id")]
@@ -252,6 +132,11 @@ def select_representative_date(
     # trips over 121 days. A day's score only depends on WHICH services run that day, and most days share the same set (weekdays of one
     # calendar), so each distinct service set is scored once, on its own, from the deduplicated (service, station, departure) visits.
     visits_df = visits.collect()
+    return visits_df
+
+
+def _daily_scores(per_date: pl.DataFrame, visits_df: pl.DataFrame) -> pl.DataFrame:
+    """Score each date by the median visits per station of its services."""
     by_set: dict[tuple, list] = {}
     for d, sids in zip(per_date["date"].to_list(), per_date["service_ids"].to_list()):
         key = tuple(sorted({str(s) for s in (sids or []) if s is not None}))
@@ -267,12 +152,11 @@ def select_representative_date(
         score_of_set[key] = float(per_station["n_visits"].median())
     rows = [(d, score_of_set[key]) for key, ds in by_set.items() if key in score_of_set for d in ds]
     daily_scores = pl.DataFrame({"date": [r[0] for r in rows], "day_score": [r[1] for r in rows]}) if rows else pl.DataFrame({"date": [], "day_score": []})
+    return daily_scores
 
-    if daily_scores.is_empty():
-        # No service anywhere in the window -- best-effort fallback.
-        fallback = sorted(valid_dates)
-        return fallback[0] if fallback else sorted(per_date["date"].to_list())[0]
 
+def _best_day_of_best_week(daily_scores: pl.DataFrame, per_date: pl.DataFrame, valid_dates: set[date] | None) -> date:
+    """Best-scoring valid day of the best-scoring week."""
     day_score_map = dict(zip(daily_scores["date"].to_list(), daily_scores["day_score"].to_list()))
 
     # --- 5/6. Bucket into ISO weeks, score = median of valid days --------
@@ -288,9 +172,7 @@ def select_representative_date(
         fallback = sorted(valid_dates) or all_dates
         return fallback[0]
 
-    # Week subsampling to `max_candidate_weeks` already happened in step 0
-    # (before the expensive calendar-expansion/join above), so every key
-    # here is already one of the chosen weeks -- no further trimming needed.
+    # Weeks were already limited to `max_candidate_weeks` before the join.
     week_keys = sorted(weeks.keys())
 
     best_week_key = None
@@ -321,3 +203,88 @@ def select_representative_date(
             best_day = d
 
     return best_day
+
+
+def select_representative_date(
+    calendar: Calendar,
+    trips_lf: pl.LazyFrame,
+    stop_times_lf: pl.LazyFrame,
+    stops_lf: pl.LazyFrame,
+    start_date: date,
+    end_date: date,
+    date_type: Optional[str] = "weekday",
+    routes_lf: Optional[pl.LazyFrame] = None,
+    route_types: Optional[list] = None,
+    max_candidate_weeks: int = 60,
+    lon: Optional[float] = None,
+    lat: Optional[float] = None,
+) -> Optional[date]:
+    """Pick the most typical service date between two dates.
+
+    A date's score is the median, over parent stations, of its distinct departure times. The ISO week
+    whose valid days have the highest median score wins, and its best-scoring valid day is returned.
+
+    Args:
+        calendar: ``Calendar`` instance.
+        trips_lf: ``trip_id``, ``service_id``, ``route_id``.
+        stop_times_lf: ``trip_id``, ``stop_id``, ``departure_time``.
+        stops_lf: ``stop_id``, ``parent_station``.
+        start_date: First date.
+        end_date: Last date.
+        date_type: Days that count in a week; None for all.
+        routes_lf: ``route_id``, ``route_type``; needed by ``route_types``.
+        route_types: Count only these route types.
+        max_candidate_weeks: With more ISO weeks in the range, only this many are scored: those with the highest
+            median, over their dates, of the number of active ``service_id``s.
+        lon: Longitude for holiday lookup.
+        lat: Latitude for holiday lookup.
+
+    Returns:
+        The date, or None if the range is empty. A date is still returned without any service.
+    """
+    if start_date is None or end_date is None or start_date > end_date:
+        return None
+
+    # --- 0. Two-phase bound to `max_candidate_weeks` BEFORE the expensive
+    # visits join happens. `Calendar.get_services_in_date_range` expands
+    # every day in `[start_date, end_date]` to its active service_ids --
+    # that alone is cheap (no trip-level data involved) even across a
+    # multi-year range. What is NOT cheap is joining that against the real
+    # per-station visit tuples: cost is proportional to (candidate days) x
+    # (avg active service_ids/day) x (avg visits/service), which for a
+    # multi-year unbounded range is large enough to OOM a memory-
+    # constrained machine.
+    #
+    # So a cheap pass (active services per day, no join) over the whole range
+    # picks the `max_candidate_weeks` weeks that are then scored accurately.
+    # Evenly spaced weeks could all miss a feed whose validity is short within
+    # the range.
+    per_date_all = calendar.get_services_in_date_range(start_date, end_date, date_type=None)
+    if per_date_all.is_empty():
+        return None
+
+    # ISO (year, week) per date -- plain Python over the date list (one
+    # tuple per calendar day in range, cheap: no polars/joins involved).
+    dates_list = per_date_all["date"].to_list()
+    iso_weeks = [d.isocalendar()[:2] for d in dates_list]
+    per_date_all = per_date_all.with_columns(
+        pl.Series("iso_year", [w[0] for w in iso_weeks]),
+        pl.Series("iso_week", [w[1] for w in iso_weeks]),
+    )
+
+    per_date = _shortlist_weeks(iso_weeks, max_candidate_weeks, per_date_all)
+
+    if per_date.is_empty():
+        return None
+
+    valid_dates = _valid_dates(date_type, lon, lat, calendar, per_date)
+
+    visits_df = _station_visits(trips_lf, routes_lf, route_types, stop_times_lf, stops_lf)
+    daily_scores = _daily_scores(per_date, visits_df)
+
+    if daily_scores.is_empty():
+        # No service anywhere in the window -- best-effort fallback.
+        fallback = sorted(valid_dates)
+        return fallback[0] if fallback else sorted(per_date["date"].to_list())[0]
+
+    return _best_day_of_best_week(daily_scores, per_date, valid_dates)

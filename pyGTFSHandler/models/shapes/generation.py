@@ -9,6 +9,217 @@ from ...utils import geo_polars
 
 
 
+def _mean_neighbour_points(stop_shapes: pl.LazyFrame) -> pl.LazyFrame:
+    """Mean position of the points after and before each shape point."""
+    stop_shapes = (
+        stop_shapes.sort(["shape_id", "stop_sequence"], descending=True)
+        .with_columns(
+            [
+                (pl.col("shape_pt_lat").cum_sum().over("shape_id")).alias(
+                    "mean_lat"
+                ),
+                (pl.col("shape_pt_lon").cum_sum().over("shape_id")).alias(
+                    "mean_lon"
+                ),
+                (
+                    pl.col("stop_sequence").max().over("shape_id")
+                    - pl.col("stop_sequence")
+                ).alias("stop_sequence_rev"),
+            ]
+        )
+        .collect()
+        .lazy()
+        .sort(["shape_id", "stop_sequence_rev"], descending=True)
+        .with_columns(
+            [
+                (pl.col("shape_pt_lat").cum_sum().over("shape_id")).alias(
+                    "mean_lat_rev"
+                ),
+                (pl.col("shape_pt_lon").cum_sum().over("shape_id")).alias(
+                    "mean_lon_rev"
+                ),
+            ]
+        )
+    )
+
+    # Recalculate mean_lat and mean_lon to exclude the current point.
+    # Formula: ((n * mean) - current_value) / (n - 1)
+    stop_shapes = stop_shapes.with_columns(
+        [
+            (
+                (pl.col("mean_lat") - pl.col("shape_pt_lat"))
+                / (pl.col("stop_sequence_rev"))
+            ).alias("mean_lat"),
+            (
+                (pl.col("mean_lon") - pl.col("shape_pt_lon"))
+                / (pl.col("stop_sequence_rev"))
+            ).alias("mean_lon"),
+            (
+                (pl.col("mean_lat_rev") - pl.col("shape_pt_lat"))
+                / (pl.col("stop_sequence"))
+            ).alias("mean_lat_rev"),
+            (
+                (pl.col("mean_lon_rev") - pl.col("shape_pt_lon"))
+                / (pl.col("stop_sequence"))
+            ).alias("mean_lon_rev"),
+        ]
+    )
+    return stop_shapes
+
+
+def _bearings_to_means(stop_shapes: pl.LazyFrame, deg2rad: float, rad2deg: float) -> pl.LazyFrame:
+    """Forward and backward bearings from those mean positions."""
+    # Calculate the angle in degrees from north to the vector from current point to the mean of others.
+    # Using spherical trigonometry (arctan2 formula adapted for lat/lon).
+    # The angle is normalized to [0, 360) degrees and rounded to nearest multiple of `round`.
+    stop_shapes = (
+        stop_shapes.with_columns(
+            [
+                # radians
+                ((pl.col("mean_lon") - pl.col("shape_pt_lon")) * deg2rad).alias(
+                    "dlon_rad"
+                ),
+                (pl.col("shape_pt_lat") * deg2rad).alias("lat1_rad"),
+                (pl.col("mean_lat") * deg2rad).alias("lat2_rad"),
+                ((pl.col("mean_lon_rev") - pl.col("shape_pt_lon")) * deg2rad).alias(
+                    "dlon_rad_rev"
+                ),
+                (pl.col("mean_lat_rev") * deg2rad).alias("lat2_rad_rev"),
+            ]
+        )
+        .with_columns(
+            [
+                # calculate y and x
+                (pl.col("dlon_rad").sin() * pl.col("lat2_rad").cos()).alias("y"),
+                (
+                    pl.col("lat1_rad").cos() * pl.col("lat2_rad").sin()
+                    - pl.col("lat1_rad").sin()
+                    * pl.col("lat2_rad").cos()
+                    * pl.col("dlon_rad").cos()
+                ).alias("x"),
+                (pl.col("dlon_rad_rev").sin() * pl.col("lat2_rad_rev").cos()).alias(
+                    "y_rev"
+                ),
+                (
+                    pl.col("lat1_rad").cos() * pl.col("lat2_rad_rev").sin()
+                    - pl.col("lat1_rad").sin()
+                    * pl.col("lat2_rad_rev").cos()
+                    * pl.col("dlon_rad_rev").cos()
+                ).alias("x_rev"),
+            ]
+        )
+        .with_columns(
+            [
+                # angle and direction
+                (
+                    (rad2deg * pl.arctan2(pl.col("y"), pl.col("x")) + 360) % 360
+                ).alias("shape_direction"),
+                (
+                    (rad2deg * pl.arctan2(pl.col("y_rev"), pl.col("x_rev")) + 360)
+                    % 360
+                ).alias("shape_direction_backwards"),
+            ]
+        )
+        .drop(
+            "mean_lat",
+            "mean_lon",
+            "dlon_rad",
+            "lat1_rad",
+            "lat2_rad",
+            "y",
+            "x",
+            "mean_lat_rev",
+            "mean_lon_rev",
+            "dlon_rad_rev",
+            "lat2_rad_rev",
+            "y_rev",
+            "x_rev",
+        )
+    )
+    return stop_shapes
+
+
+def _shape_segments(raw_shapes_lf: Optional[pl.LazyFrame], real_shape_ids: list) -> pl.LazyFrame:
+    """Consecutive point segments of the given shapes, with length."""
+    shape_points = (
+        raw_shapes_lf.filter(pl.col("shape_id").is_in(real_shape_ids))
+        .sort(["shape_id", "shape_pt_sequence"])
+        .rename({"shape_id": "real_shape_id"})
+    )
+
+    segments = shape_points.with_columns(
+        pl.col("shape_pt_lat").alias("seg_end_lat"),
+        pl.col("shape_pt_lon").alias("seg_end_lon"),
+        pl.col("shape_pt_sequence").alias("seg_end_sequence"),
+    ).with_columns(
+        pl.col("shape_pt_lat").shift(1).over("real_shape_id").alias("seg_start_lat"),
+        pl.col("shape_pt_lon").shift(1).over("real_shape_id").alias("seg_start_lon"),
+        pl.col("shape_pt_sequence").shift(1).over("real_shape_id").alias("seg_start_sequence"),
+    ).drop_nulls(["seg_start_lat", "seg_start_lon"])
+
+    segments = segments.with_columns(
+        geo_polars.haversine_distance_m(
+            "seg_start_lat", "seg_start_lon", "seg_end_lat", "seg_end_lon"
+        ).alias("seg_length_m")
+    ).with_row_index("segment_id").select(
+        "real_shape_id", "segment_id", "seg_start_lat", "seg_start_lon",
+        "seg_end_lat", "seg_end_lon", "seg_start_sequence", "seg_length_m",
+    )
+    return segments
+
+
+def _project_on_nearest_segment(stops_with_segments: pl.LazyFrame) -> pl.LazyFrame:
+    """Project each stop on its nearest segment."""
+    # Local planar (equirectangular) projection of the stop onto each
+    # candidate segment -- only used to pick the *nearest* segment; the
+    # final along-shape distance uses the exact haversine segment length.
+    cos_lat = (pl.col("seg_start_lat") * (math.pi / 180)).cos()
+    dx = (pl.col("seg_end_lon") - pl.col("seg_start_lon")) * cos_lat
+    dy = pl.col("seg_end_lat") - pl.col("seg_start_lat")
+    px = (pl.col("stop_lon") - pl.col("seg_start_lon")) * cos_lat
+    py = pl.col("stop_lat") - pl.col("seg_start_lat")
+    seg_len_sq = (dx ** 2 + dy ** 2)
+    raw_t = pl.when(seg_len_sq > 0).then((px * dx + py * dy) / seg_len_sq).otherwise(0.0)
+    t = raw_t.clip(0.0, 1.0)
+    perp_x = px - t * dx
+    perp_y = py - t * dy
+    perp_dist_deg = (perp_x ** 2 + perp_y ** 2).sqrt()
+
+    stops_with_segments = stops_with_segments.with_columns(
+        t.alias("t"), perp_dist_deg.alias("perp_dist_deg")
+    )
+
+    # `sort(...).group_by(...).agg(pl.all().first())` alone does not
+    # reliably keep that sort order through a lazy, parallel group-by
+    # aggregation -- on a stop with two (near-)tied nearest segments,
+    # which one "wins" as first() could vary between runs, silently
+    # changing the stop's inserted position (and everything downstream
+    # of it: bearings) on identical
+    # input. Filtering to the true minimum first, then breaking any
+    # remaining tie deterministically by `segment_id` via an explicit
+    # sort + `maintain_order=True` group_by, removes that dependence on
+    # incidental execution order.
+    min_perp_dist = pl.col("perp_dist_deg").min().over(["real_shape_id", "stop_id"])
+    best_segment = (
+        stops_with_segments.filter(pl.col("perp_dist_deg") == min_perp_dist)
+        .sort(["real_shape_id", "stop_id", "segment_id"])
+        .group_by(["real_shape_id", "stop_id"], maintain_order=True)
+        .agg(pl.all().first())
+    )
+
+    best_segment = best_segment.with_columns(
+        (pl.col("seg_start_sequence") + pl.col("t")).alias("shape_pt_sequence"),
+        (pl.col("t") * pl.col("seg_length_m")).alias("dist_from_segment_start"),
+        (
+            pl.col("seg_start_lat") + pl.col("t") * (pl.col("seg_end_lat") - pl.col("seg_start_lat"))
+        ).alias("shape_pt_lat"),
+        (
+            pl.col("seg_start_lon") + pl.col("t") * (pl.col("seg_end_lon") - pl.col("seg_start_lon"))
+        ).alias("shape_pt_lon"),
+    ).select("real_shape_id", "stop_id", "shape_pt_sequence", "shape_pt_lat", "shape_pt_lon")
+    return best_segment
+
+
 class _ShapesGenerationMixin:
     """Generating shapes and shape columns when a feed lacks them."""
 
@@ -47,127 +258,9 @@ class _ShapesGenerationMixin:
             pl.col("shape_pt_lon").is_finite()
         )
 
-        stop_shapes = (
-            stop_shapes.sort(["shape_id", "stop_sequence"], descending=True)
-            .with_columns(
-                [
-                    (pl.col("shape_pt_lat").cum_sum().over("shape_id")).alias(
-                        "mean_lat"
-                    ),
-                    (pl.col("shape_pt_lon").cum_sum().over("shape_id")).alias(
-                        "mean_lon"
-                    ),
-                    (
-                        pl.col("stop_sequence").max().over("shape_id")
-                        - pl.col("stop_sequence")
-                    ).alias("stop_sequence_rev"),
-                ]
-            )
-            .collect()
-            .lazy()
-            .sort(["shape_id", "stop_sequence_rev"], descending=True)
-            .with_columns(
-                [
-                    (pl.col("shape_pt_lat").cum_sum().over("shape_id")).alias(
-                        "mean_lat_rev"
-                    ),
-                    (pl.col("shape_pt_lon").cum_sum().over("shape_id")).alias(
-                        "mean_lon_rev"
-                    ),
-                ]
-            )
-        )
+        stop_shapes = _mean_neighbour_points(stop_shapes)
 
-        # Recalculate mean_lat and mean_lon to exclude the current point.
-        # Formula: ((n * mean) - current_value) / (n - 1)
-        stop_shapes = stop_shapes.with_columns(
-            [
-                (
-                    (pl.col("mean_lat") - pl.col("shape_pt_lat"))
-                    / (pl.col("stop_sequence_rev"))
-                ).alias("mean_lat"),
-                (
-                    (pl.col("mean_lon") - pl.col("shape_pt_lon"))
-                    / (pl.col("stop_sequence_rev"))
-                ).alias("mean_lon"),
-                (
-                    (pl.col("mean_lat_rev") - pl.col("shape_pt_lat"))
-                    / (pl.col("stop_sequence"))
-                ).alias("mean_lat_rev"),
-                (
-                    (pl.col("mean_lon_rev") - pl.col("shape_pt_lon"))
-                    / (pl.col("stop_sequence"))
-                ).alias("mean_lon_rev"),
-            ]
-        )
-
-        # Calculate the angle in degrees from north to the vector from current point to the mean of others.
-        # Using spherical trigonometry (arctan2 formula adapted for lat/lon).
-        # The angle is normalized to [0, 360) degrees and rounded to nearest multiple of `round`.
-        stop_shapes = (
-            stop_shapes.with_columns(
-                [
-                    # radians
-                    ((pl.col("mean_lon") - pl.col("shape_pt_lon")) * deg2rad).alias(
-                        "dlon_rad"
-                    ),
-                    (pl.col("shape_pt_lat") * deg2rad).alias("lat1_rad"),
-                    (pl.col("mean_lat") * deg2rad).alias("lat2_rad"),
-                    ((pl.col("mean_lon_rev") - pl.col("shape_pt_lon")) * deg2rad).alias(
-                        "dlon_rad_rev"
-                    ),
-                    (pl.col("mean_lat_rev") * deg2rad).alias("lat2_rad_rev"),
-                ]
-            )
-            .with_columns(
-                [
-                    # calculate y and x
-                    (pl.col("dlon_rad").sin() * pl.col("lat2_rad").cos()).alias("y"),
-                    (
-                        pl.col("lat1_rad").cos() * pl.col("lat2_rad").sin()
-                        - pl.col("lat1_rad").sin()
-                        * pl.col("lat2_rad").cos()
-                        * pl.col("dlon_rad").cos()
-                    ).alias("x"),
-                    (pl.col("dlon_rad_rev").sin() * pl.col("lat2_rad_rev").cos()).alias(
-                        "y_rev"
-                    ),
-                    (
-                        pl.col("lat1_rad").cos() * pl.col("lat2_rad_rev").sin()
-                        - pl.col("lat1_rad").sin()
-                        * pl.col("lat2_rad_rev").cos()
-                        * pl.col("dlon_rad_rev").cos()
-                    ).alias("x_rev"),
-                ]
-            )
-            .with_columns(
-                [
-                    # angle and direction
-                    (
-                        (rad2deg * pl.arctan2(pl.col("y"), pl.col("x")) + 360) % 360
-                    ).alias("shape_direction"),
-                    (
-                        (rad2deg * pl.arctan2(pl.col("y_rev"), pl.col("x_rev")) + 360)
-                        % 360
-                    ).alias("shape_direction_backwards"),
-                ]
-            )
-            .drop(
-                "mean_lat",
-                "mean_lon",
-                "dlon_rad",
-                "lat1_rad",
-                "lat2_rad",
-                "y",
-                "x",
-                "mean_lat_rev",
-                "mean_lon_rev",
-                "dlon_rad_rev",
-                "lat2_rad_rev",
-                "y_rev",
-                "x_rev",
-            )
-        )
+        stop_shapes = _bearings_to_means(stop_shapes, deg2rad, rad2deg)
 
         return stop_shapes
 
@@ -260,8 +353,7 @@ class _ShapesGenerationMixin:
         return self._generate_shape_dist_traveled_column(combined)
 
     def _stops_as_straight_line_shape(self, stops: pl.LazyFrame) -> pl.LazyFrame:
-        """The pre-refactor fallback: each stop becomes a shape point,
-        connected in stop_sequence order (a straight line between stops)."""
+        """Fallback shape: the stops joined by straight lines, in stop order."""
         return (
             stops.select(["shape_id", "stop_id", "stop_sequence", "stop_lat", "stop_lon"])
             .rename({"stop_lat": "shape_pt_lat", "stop_lon": "shape_pt_lon"})
@@ -276,66 +368,18 @@ class _ShapesGenerationMixin:
         raw_shapes_lf: pl.LazyFrame,
         groups_with_real_shape: pl.DataFrame,
     ) -> pl.LazyFrame:
-        """For each synthetic `shape_id` with real polyline points, inserts
-        its stops as vertices at their nearest-segment position along that
-        polyline -- entirely in polars, no shapely.
+        """Place each stop on the nearest segment of its trips' real polyline.
 
-        How it works: the real shape's points define consecutive segments
-        (`shift(-1)` per `real_shape_id`, ordered by `shape_pt_sequence`).
-        Each *distinct* `(real_shape_id, stop_id)` pair is joined against
-        every segment of that real shape (bounded -- typically dozens of
-        points per route, not a feed-wide cross join) and, using a local
-        planar approximation (equirectangular projection centered on each
-        segment), we compute the projection scalar `t` (clamped to `[0,
-        1]`) and perpendicular offset; the nearest segment per stop is the
-        row with minimum perpendicular offset. The stop's position within
-        the merged sequence is then `segment_index + t` (a fractional key
-        sorting it correctly between the segment's two endpoints, and
-        correctly relative to other stops on the same segment), and its
-        along-shape distance is `segment_start_distance + t *
-        segment_length` (using the exact haversine segment length, not the
-        planar approximation, which is only used to rank candidate
-        segments).
+        Args:
+            stops: Rows with shape, stop and coordinates.
+            raw_shapes_lf: ``shapes.txt`` points.
+            groups_with_real_shape: Shape groups that have a ``real_shape_id``.
 
-        Deduplicating to `(real_shape_id, stop_id)` before this join matters:
-        many *synthetic* `shape_id`s (one per distinct stop-sequence +
-        travel-time bucket, see `StopTimes.generate_shape_ids`) commonly
-        share the same underlying `real_shape_id` -- e.g. one bus route
-        pattern with many travel-time variants. Joining per synthetic
-        `shape_id` instead would repeat the identical stop-vs-segment
-        geometry once per variant, multiplying the join size (and memory)
-        by however many synthetic shapes share that real shape. The
-        nearest-segment result depends only on the stop's own coordinates
-        and which real shape it's mapped to, never on the synthetic
-        `shape_id` or `stop_sequence`, so it's computed once per distinct
-        pair and broadcast back to every synthetic shape/stop_sequence that
-        needs it afterward.
+        Returns:
+            Stop points with a fractional ``shape_pt_sequence``.
         """
         real_shape_ids = groups_with_real_shape["real_shape_id"].unique().to_list()
-        shape_points = (
-            raw_shapes_lf.filter(pl.col("shape_id").is_in(real_shape_ids))
-            .sort(["shape_id", "shape_pt_sequence"])
-            .rename({"shape_id": "real_shape_id"})
-        )
-
-        segments = shape_points.with_columns(
-            pl.col("shape_pt_lat").alias("seg_end_lat"),
-            pl.col("shape_pt_lon").alias("seg_end_lon"),
-            pl.col("shape_pt_sequence").alias("seg_end_sequence"),
-        ).with_columns(
-            pl.col("shape_pt_lat").shift(1).over("real_shape_id").alias("seg_start_lat"),
-            pl.col("shape_pt_lon").shift(1).over("real_shape_id").alias("seg_start_lon"),
-            pl.col("shape_pt_sequence").shift(1).over("real_shape_id").alias("seg_start_sequence"),
-        ).drop_nulls(["seg_start_lat", "seg_start_lon"])
-
-        segments = segments.with_columns(
-            geo_polars.haversine_distance_m(
-                "seg_start_lat", "seg_start_lon", "seg_end_lat", "seg_end_lon"
-            ).alias("seg_length_m")
-        ).with_row_index("segment_id").select(
-            "real_shape_id", "segment_id", "seg_start_lat", "seg_start_lon",
-            "seg_end_lat", "seg_end_lon", "seg_start_sequence", "seg_length_m",
-        )
+        segments = _shape_segments(raw_shapes_lf, real_shape_ids)
 
         all_stop_rows = stops.select(
             "shape_id", "real_shape_id", "stop_id", "stop_sequence", "stop_lat", "stop_lon"
@@ -346,53 +390,7 @@ class _ShapesGenerationMixin:
 
         stops_with_segments = distinct_stops.join(segments, on="real_shape_id", how="inner")
 
-        # Local planar (equirectangular) projection of the stop onto each
-        # candidate segment -- only used to pick the *nearest* segment; the
-        # final along-shape distance uses the exact haversine segment length.
-        cos_lat = (pl.col("seg_start_lat") * (math.pi / 180)).cos()
-        dx = (pl.col("seg_end_lon") - pl.col("seg_start_lon")) * cos_lat
-        dy = pl.col("seg_end_lat") - pl.col("seg_start_lat")
-        px = (pl.col("stop_lon") - pl.col("seg_start_lon")) * cos_lat
-        py = pl.col("stop_lat") - pl.col("seg_start_lat")
-        seg_len_sq = (dx ** 2 + dy ** 2)
-        raw_t = pl.when(seg_len_sq > 0).then((px * dx + py * dy) / seg_len_sq).otherwise(0.0)
-        t = raw_t.clip(0.0, 1.0)
-        perp_x = px - t * dx
-        perp_y = py - t * dy
-        perp_dist_deg = (perp_x ** 2 + perp_y ** 2).sqrt()
-
-        stops_with_segments = stops_with_segments.with_columns(
-            t.alias("t"), perp_dist_deg.alias("perp_dist_deg")
-        )
-
-        # `sort(...).group_by(...).agg(pl.all().first())` alone does not
-        # reliably keep that sort order through a lazy, parallel group-by
-        # aggregation -- on a stop with two (near-)tied nearest segments,
-        # which one "wins" as first() could vary between runs, silently
-        # changing the stop's inserted position (and everything downstream
-        # of it: bearings, direction_id, direction_conflict) on identical
-        # input. Filtering to the true minimum first, then breaking any
-        # remaining tie deterministically by `segment_id` via an explicit
-        # sort + `maintain_order=True` group_by, removes that dependence on
-        # incidental execution order.
-        min_perp_dist = pl.col("perp_dist_deg").min().over(["real_shape_id", "stop_id"])
-        best_segment = (
-            stops_with_segments.filter(pl.col("perp_dist_deg") == min_perp_dist)
-            .sort(["real_shape_id", "stop_id", "segment_id"])
-            .group_by(["real_shape_id", "stop_id"], maintain_order=True)
-            .agg(pl.all().first())
-        )
-
-        best_segment = best_segment.with_columns(
-            (pl.col("seg_start_sequence") + pl.col("t")).alias("shape_pt_sequence"),
-            (pl.col("t") * pl.col("seg_length_m")).alias("dist_from_segment_start"),
-            (
-                pl.col("seg_start_lat") + pl.col("t") * (pl.col("seg_end_lat") - pl.col("seg_start_lat"))
-            ).alias("shape_pt_lat"),
-            (
-                pl.col("seg_start_lon") + pl.col("t") * (pl.col("seg_end_lon") - pl.col("seg_start_lon"))
-            ).alias("shape_pt_lon"),
-        ).select("real_shape_id", "stop_id", "shape_pt_sequence", "shape_pt_lat", "shape_pt_lon")
+        best_segment = _project_on_nearest_segment(stops_with_segments)
 
         # Broadcast the once-computed nearest-segment position back out to
         # every synthetic `shape_id`/`stop_sequence` that shares this

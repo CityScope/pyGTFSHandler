@@ -15,6 +15,8 @@ that reconciliation here first (via `historic_stack`) and load the single
 resulting folder through `Feed` -- not pass the raw paths straight to `Feed`.
 """
 
+from __future__ import annotations
+
 import polars as pl
 import os
 from pathlib import Path
@@ -22,8 +24,13 @@ from . import gtfs_checker
 from . import io
 import shutil
 
+from typing import TYPE_CHECKING
 
-def stop_ids_in_aoi(df, aoi=None):
+if TYPE_CHECKING:  # annotations only
+    import geopandas as gpd
+
+
+def stop_ids_in_aoi(df: pl.LazyFrame, aoi: gpd.GeoDataFrame | gpd.GeoSeries | None = None) -> list[str]:
     """Ids of the stops inside the bounding box of ``aoi``.
 
     Args:
@@ -50,7 +57,7 @@ def stop_ids_in_aoi(df, aoi=None):
     return stop_ids["stop_id"].to_list()
 
 
-def load_stack(filename, paths, stop_ids=[], rename_service_ids=None):
+def load_stack(filename: str, paths: list[Path], stop_ids: list[str] = [], rename_service_ids: pl.LazyFrame | None = None) -> pl.LazyFrame:
     """Read one GTFS file from several versions of a feed into one table, with the version date of each row.
 
     Args:
@@ -107,7 +114,7 @@ def load_stack(filename, paths, stop_ids=[], rename_service_ids=None):
     return df
 
 
-def rank_column(df, column, sequence_column):
+def rank_column(df: pl.LazyFrame, column: str, sequence_column: str) -> pl.LazyFrame:
     """Give identical objects across versions one id: rows equal in every other column get the smallest original id.
 
     Args:
@@ -134,7 +141,7 @@ def rank_column(df, column, sequence_column):
     return df
 
 
-def reorganize_service_ids(trips):
+def reorganize_service_ids(trips: pl.LazyFrame) -> pl.LazyFrame:
     """One new service id per distinct set of service ids a trip runs under across versions.
 
     Args:
@@ -164,7 +171,7 @@ def reorganize_service_ids(trips):
     return rename_service_ids.collect().lazy()
 
 
-def historic_stack(paths, new_path, aoi=None) -> None:
+def historic_stack(paths: list, new_path: str | os.PathLike, aoi: gpd.GeoDataFrame | gpd.GeoSeries | None = None) -> None:
     """Merge several dated versions of one feed into a single feed in ``new_path`` (ids unified, services renamed).
 
     Args:

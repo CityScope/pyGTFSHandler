@@ -20,12 +20,16 @@ Why this module exists and how it's organized:
   location lookup rather than a date one.
 """
 
+import json
+import os
 import warnings
 from datetime import date, datetime
 from typing import Optional, Union
 
 import polars as pl
 import requests
+
+from ..cache import get_cache_dir
 
 # Constants
 EPOCH = date(1970, 1, 1)
@@ -46,7 +50,7 @@ def datetime_to_days_since_epoch(dt: Union[datetime, date]) -> int:
 
 
 def get_holidays(year: int, country_code: str, subdivision_code: Optional[str] = None) -> pl.DataFrame:
-    """Fetch public holidays for a country and optional subdivision.
+    """Public holidays of a country and optional subdivision (the answer for a country and year is asked once and kept in the cache folder).
 
     Args:
         year: Year.
@@ -71,11 +75,19 @@ def get_holidays(year: int, country_code: str, subdivision_code: Optional[str] =
     })
 
     try:
-        resp = requests.get(url, timeout=10)
-        if resp.status_code != 200:
-            warnings.warn(f"Holiday API request failed: {resp.status_code}")
-            return empty_df
-        holidays = resp.json()
+        saved = get_cache_dir("holidays") / f"{country_code}_{year}.json"
+        if saved.is_file():
+            holidays = json.loads(saved.read_text(encoding="utf-8"))
+        else:
+            resp = requests.get(url, timeout=10)
+            if resp.status_code != 200:
+                warnings.warn(f"Holiday API request failed: {resp.status_code}")
+                return empty_df
+            holidays = resp.json()
+            if holidays:
+                part = saved.with_name(f"{saved.name}.{os.getpid()}")
+                part.write_text(json.dumps(holidays), encoding="utf-8")
+                part.replace(saved)
         if not holidays:
             return empty_df
     except Exception as e:

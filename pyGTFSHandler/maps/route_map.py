@@ -53,7 +53,7 @@ def _expand_frequencies(day: pl.DataFrame) -> pl.DataFrame:
     block/stop -- this only expands the handful of columns the map actually
     needs, and only for frequency rows.
 
-    Also fixes a real duplicate-departure bug: `frequencies.txt` commonly
+    Also removes duplicate departures: `frequencies.txt` commonly
     lists several time-of-day blocks (e.g. peak/off-peak headways) for the
     *same* `trip_id`, and independently generating each block's instances can
     produce the same absolute instance start time at the boundary between two
@@ -106,7 +106,7 @@ def _expand_frequencies(day: pl.DataFrame) -> pl.DataFrame:
     # only one trip_id per such signature (a stable, arbitrary pick) so
     # nothing downstream double-counts it as two separate trips.
     trip_signature = (
-        result.sort("stop_sequence")
+        result.sort("stop_sequence", maintain_order=True)
         .group_by("trip_id")
         .agg(
             pl.col("route_id").first(),
@@ -114,31 +114,15 @@ def _expand_frequencies(day: pl.DataFrame) -> pl.DataFrame:
             pl.col("shape_id").first(),
             pl.col("departure_time").first().alias("trip_start"),
         )
-        .sort("trip_id")
+        .sort("trip_id", maintain_order=True)
         .unique(subset=["route_id", "direction_id", "shape_id", "trip_start"], keep="first")
         .select("trip_id")
     )
     return result.join(trip_signature, on="trip_id", how="semi")
 
 
-def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoom_start: int = 13) -> folium.Map:
-    """Builds a self-contained interactive Leaflet map of `feed`'s stops and
-    routes active on `date`.
-
-    Args:
-        feed: A `pyGTFSHandler.feed.Feed` instance.
-        date: The service day to filter trips/departures to (via
-            `feed.filter_by_date`, which resolves GTFS calendar/
-            calendar_dates -- including day_offset for post-midnight trips --
-            rather than re-implementing that logic here).
-        m: An existing `folium.Map` to add the layer to. If omitted, a new
-            one is created, centered on the feed's stops, with a MapLibre
-            vector-tile background (OpenFreeMap positron).
-        zoom_start: Initial zoom level, only used when `m` is created here.
-
-    Returns:
-        The `folium.Map` (same object as `m`, if given).
-    """
+def _day_trips(feed: 'Feed', date: date_type) -> pl.DataFrame:
+    """The day's stop times with frequencies expanded."""
     day_lf = feed.filter_by_date(date)
 
     # `start_time`/`end_time`/`headway_secs` only exist at all when the feed
@@ -166,22 +150,12 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
             pl.lit(None, dtype=pl.Int64).alias("end_time"),
             pl.lit(None, dtype=pl.Int64).alias("headway_secs"),
         )
-    day = _expand_frequencies(day)
+    day = _expand_frequencies(day).sort(["trip_id", "stop_sequence", "departure_time", "stop_id"])
+    return day
 
-    stops_df = feed.stops.lf.select(
-        ["stop_id", "stop_name", "stop_lat", "stop_lon", "parent_station"]
-    ).collect()
 
-    routes_df = feed.routes.lf.select(
-        ["route_id", "route_short_name", "route_long_name", "route_type", "route_color", "route_text_color"]
-    ).unique(subset=["route_id"]).collect()
-
-    trips_headsign = (
-        feed.trips.lf.select(["trip_id", "trip_headsign"]).unique(subset=["trip_id"]).collect()
-        if "trip_headsign" in feed.trips.lf.collect_schema().names()
-        else None
-    )
-
+def _stops_payload(stops_df: pl.DataFrame, day: pl.DataFrame) -> dict:
+    """Stops keyed by id with position, parent and modes."""
     # ------------------------------------------------------------------
     # stops: name/coords/parent + which route_types serve this *exact*
     # stop_id (not the whole parent_station group -- a platform serving only
@@ -207,7 +181,11 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
             "parent_name": parent_name.get(parent, row["stop_name"]),
             "modes": modes,
         }
+    return stops_json
 
+
+def _routes_payload(day: pl.DataFrame, routes_df: pl.DataFrame) -> dict:
+    """Routes keyed by id with names, colours and service count."""
     # ------------------------------------------------------------------
     # routes, plus a `service_count` (number of distinct trips run in
     # whichever single direction runs more of them, i.e. never double-
@@ -234,7 +212,11 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
             "route_text_color": (row["route_text_color"] or "ffffff").lstrip("#"),
             "service_count": int(service_count_map.get(row["route_id"], 0)),
         }
+    return routes_json
 
+
+def _shapes_payload(feed: 'Feed', day: pl.DataFrame) -> tuple[dict, dict]:
+    """Coordinates of the used shapes and each shape's route."""
     # ------------------------------------------------------------------
     # shapes (real polyline geometry, indexed by shape_id -- shared across
     # trips, so serialized once instead of duplicated per trip/stop).
@@ -251,10 +233,14 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
             shapes_json[shape_id] = [[lat, lon] for lon, lat in coords]
 
     for shape_id, route_id in (
-        day.select(["shape_id", "route_id"]).drop_nulls().unique(subset=["shape_id"]).iter_rows()
+        day.select(["shape_id", "route_id"]).drop_nulls().unique(subset=["shape_id"], keep="first", maintain_order=True).iter_rows()
     ):
         shape_route[shape_id] = route_id
+    return shapes_json, shape_route
 
+
+def _stop_routes_and_shapes(day: pl.DataFrame, routes_df: pl.DataFrame) -> tuple[dict, dict]:
+    """Routes and shapes serving each stop."""
     # ------------------------------------------------------------------
     # stop_routes / stop_shapes: what serves each stop, for badges + the
     # highlight overlay drawn on stop click.
@@ -264,25 +250,29 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
     stop_route_pairs = (
         day.select(["stop_id", "route_id"]).drop_nulls().unique().join(
             routes_df.select(["route_id", "route_short_name"]), on="route_id", how="left"
-        ).sort(["stop_id", "route_short_name"])
+        ).sort(["stop_id", "route_short_name", "route_id"])
     )
     for sid, rid in zip(stop_route_pairs["stop_id"].to_list(), stop_route_pairs["route_id"].to_list()):
         stop_routes.setdefault(sid, [])
         if rid not in stop_routes[sid]:
             stop_routes[sid].append(rid)
 
-    stop_shape_pairs = day.select(["stop_id", "shape_id"]).drop_nulls().unique()
+    stop_shape_pairs = day.select(["stop_id", "shape_id"]).drop_nulls().unique(maintain_order=True)
     for sid, shid in zip(stop_shape_pairs["stop_id"].to_list(), stop_shape_pairs["shape_id"].to_list()):
         stop_shapes.setdefault(sid, [])
         if shid not in stop_shapes[sid]:
             stop_shapes[sid].append(shid)
+    return stop_routes, stop_shapes
 
+
+def _departures_payload(day: pl.DataFrame) -> dict:
+    """Departures of each stop sorted by time, with destination."""
     # ------------------------------------------------------------------
     # departures per stop (for the timetable box) -- destination is each
     # trip's last stop by stop_sequence.
     # ------------------------------------------------------------------
     last_stop = (
-        day.sort("stop_sequence")
+        day.sort("stop_sequence", maintain_order=True)
         .group_by("trip_id")
         .agg(pl.col("stop_id").last().alias("dest_stop_id"))
     )
@@ -290,7 +280,7 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
         day.select(["trip_id", "stop_id", "route_id", "departure_time"])
         .join(last_stop, on="trip_id", how="left")
         .drop_nulls(subset=["departure_time"])
-        .sort("departure_time")
+        .sort(["departure_time", "trip_id", "stop_id"])
     )
     departures: dict[str, list] = {}
     for row in dep_df.iter_rows(named=True):
@@ -302,7 +292,11 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
                 "dest_stop_id": row["dest_stop_id"],
             }
         )
+    return departures
 
+
+def _headsigns(trips_headsign: pl.DataFrame) -> dict:
+    """Headsign per trip."""
     # ------------------------------------------------------------------
     # trips: full stop sequence, for the trip-itinerary box.
     # ------------------------------------------------------------------
@@ -310,40 +304,25 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
     if trips_headsign is not None:
         headsign_by_trip = dict(zip(trips_headsign["trip_id"].to_list(), trips_headsign["trip_headsign"].to_list()))
 
-    # Prefer the geometry-resolved `direction_id` from `Shapes.stop_shapes`
-    # (see `Shapes.assign_direction_ids`) over `trips.txt`'s own
-    # `direction_id` when grouping trips for prev/next-trip navigation: it's
-    # reconciled per-route from actual shape bearings (globally consistent
-    # 0/1 across all of a route's stops), whereas the raw GTFS column is
-    # whatever the agency happened to encode and is sometimes missing or
-    # locally inconsistent. Falls back to the GTFS column per-trip when a
-    # trip's shape_id has no resolved direction (e.g. no shapes.txt at all).
-    shape_dir_map: dict = {}
-    shapes_stop_shapes_lf = getattr(feed.shapes, "stop_shapes", None)
-    if shapes_stop_shapes_lf is not None:
-        shape_dir_df = (
-            shapes_stop_shapes_lf.select(["shape_id", "direction_id"])
-            .drop_nulls()
-            .unique(subset=["shape_id"])
-            .collect()
-        )
-        shape_dir_map = dict(zip(shape_dir_df["shape_id"].to_list(), shape_dir_df["direction_id"].to_list()))
+    return headsign_by_trip
 
+
+def _trips_payload(day: pl.DataFrame, headsign_by_trip: dict) -> tuple[dict, dict]:
+    """Trips with their stop times, and trip ids per route and direction."""
     trips_json = {}
     trip_first_dep = {}
     trip_route_dir = {}
     trip_shape = {}
     for row in day.sort(["trip_id", "stop_sequence"]).iter_rows(named=True):
         tid = row["trip_id"]
-        resolved_direction_id = shape_dir_map.get(row["shape_id"], row["direction_id"])
-        trip_route_dir[tid] = (row["route_id"], resolved_direction_id)
+        trip_route_dir[tid] = (row["route_id"], row["direction_id"])
         if row["shape_id"] is not None:
             trip_shape[tid] = row["shape_id"]
         entry = trips_json.setdefault(
             tid,
             {
                 "route_id": row["route_id"],
-                "direction_id": resolved_direction_id,
+                "direction_id": row["direction_id"],
                 "shape_id": None,
                 "headsign": headsign_by_trip.get(tid),
                 "stops": [],
@@ -364,7 +343,81 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
         key = f"{rid}||{did}"
         route_trips.setdefault(key, []).append(tid)
     for key in route_trips:
-        route_trips[key].sort(key=lambda t: (trip_first_dep.get(t) is None, trip_first_dep.get(t) or 0))
+        route_trips[key].sort(key=lambda t: (trip_first_dep.get(t) is None, trip_first_dep.get(t) or 0, t))
+    return trips_json, route_trips
+
+
+def _inject_map(m: Optional[folium.Map], stops_df: pl.DataFrame, zoom_start: int, data: dict) -> folium.Map:
+    """Create the map if needed and add the data, script and style."""
+    # ------------------------------------------------------------------
+    # Map assembly
+    # ------------------------------------------------------------------
+    if m is None:
+        mean_lat = stops_df["stop_lat"].mean()
+        mean_lon = stops_df["stop_lon"].mean()
+        m = folium.Map(location=[mean_lat, mean_lon], zoom_start=zoom_start, tiles=None)
+        add_basemap(m)
+
+    data_json = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
+    js_code = _read_static("route_map.js").replace("__MAP_VAR__", m.get_name()).replace("__DATA_JSON__", data_json)
+    css_code = _read_static("route_map.css")
+
+    m.get_root().html.add_child(folium.Element(f"<style>{css_code}</style>"))
+    m.get_root().script.add_child(folium.Element(js_code))
+
+    return m
+
+
+def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoom_start: int = 13) -> folium.Map:
+    """Builds a self-contained interactive Leaflet map of `feed`'s stops and
+    routes active on `date`.
+
+    Args:
+        feed: A `pyGTFSHandler.feed.Feed` instance.
+        date: The service day to filter trips/departures to (via
+            `feed.filter_by_date`, which resolves GTFS calendar/
+            calendar_dates -- including day_offset for post-midnight trips --
+            rather than re-implementing that logic here).
+        m: An existing `folium.Map` to add the layer to. If omitted, a new
+            one is created, centered on the feed's stops, with a MapLibre
+            vector-tile background (OpenFreeMap positron).
+        zoom_start: Initial zoom level, only used when `m` is created here.
+
+    Returns:
+        The `folium.Map` (same object as `m`, if given).
+    """
+    day = _day_trips(feed, date)
+
+    stops_df = feed.stops.lf.select(
+        ["stop_id", "stop_name", "stop_lat", "stop_lon", "parent_station"]
+    ).collect()
+
+    columns = ["route_id", "route_short_name", "route_long_name", "route_type", "route_color", "route_text_color"]
+    present = feed.routes.lf.collect_schema().names()
+    # Either route name column is optional in GTFS.
+    routes_df = feed.routes.lf.select(
+        [pl.col(c) if c in present else pl.lit(None, dtype=pl.String).alias(c) for c in columns]
+    ).unique(subset=["route_id"], keep="first", maintain_order=True).collect()
+
+    trips_headsign = (
+        feed.trips.lf.select(["trip_id", "trip_headsign"]).unique(subset=["trip_id"]).collect()
+        if "trip_headsign" in feed.trips.lf.collect_schema().names()
+        else None
+    )
+
+    stops_json = _stops_payload(stops_df, day)
+
+    routes_json = _routes_payload(day, routes_df)
+
+    shapes_json, shape_route = _shapes_payload(feed, day)
+
+    stop_routes, stop_shapes = _stop_routes_and_shapes(day, routes_df)
+
+    departures = _departures_payload(day)
+
+    headsign_by_trip = _headsigns(trips_headsign)
+
+    trips_json, route_trips = _trips_payload(day, headsign_by_trip)
 
     # ------------------------------------------------------------------
     # Speed/headway metrics for the map's mode selector (edges drawn along
@@ -394,20 +447,4 @@ def route_map(feed: "Feed", date: date_type, m: Optional[folium.Map] = None, zoo
         "stop_route_metrics": metrics["stop_routes_metrics"],
     }
 
-    # ------------------------------------------------------------------
-    # Map assembly
-    # ------------------------------------------------------------------
-    if m is None:
-        mean_lat = stops_df["stop_lat"].mean()
-        mean_lon = stops_df["stop_lon"].mean()
-        m = folium.Map(location=[mean_lat, mean_lon], zoom_start=zoom_start, tiles=None)
-        add_basemap(m)
-
-    data_json = json.dumps(data, separators=(",", ":")).replace("</", "<\\/")
-    js_code = _read_static("route_map.js").replace("__MAP_VAR__", m.get_name()).replace("__DATA_JSON__", data_json)
-    css_code = _read_static("route_map.css")
-
-    m.get_root().html.add_child(folium.Element(f"<style>{css_code}</style>"))
-    m.get_root().script.add_child(folium.Element(js_code))
-
-    return m
+    return _inject_map(m, stops_df, zoom_start, data)

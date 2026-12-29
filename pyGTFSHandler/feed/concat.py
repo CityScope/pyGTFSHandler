@@ -16,27 +16,14 @@ def concat_feeds(
     feeds: "Feed | list[Feed]",
     stop_group_distance: float = 0
 ) -> "Feed":
-    """Concatenate several already-loaded `Feed` objects into one.
-
-    Combines the `calendar`, `routes`, `stop_times`, `stops` and `trips`
-    components of every feed in `feeds` by concatenating their underlying
-    Polars/GeoPandas frames, then rebuilds shapes (`load_shapes`) and the
-    integrated `lf` (`build_lf`) on top of the combined data. Useful for
-    merging multiple regional GTFS feeds (e.g. one `Feed` per operator)
-    into a single queryable object.
+    """Merge loaded feeds into the first one and rebuild its shapes and ``lf``.
 
     Args:
-        feeds: A single `Feed`, or a list of `Feed` objects to merge. If a
-            single `Feed` is passed it is returned unchanged.
-        stop_group_distance: If greater than 0, stops within this distance
-            (in the stops' CRS units) are clustered together after
-            concatenation via `Stops.group_stops`.
+        feeds: A feed or list of feeds; a single one is returned unchanged.
+        stop_group_distance: If > 0, group stops within this distance afterwards.
 
     Returns:
-        Feed: The first feed in `feeds`, mutated in place so its
-        `calendar`, `routes`, `stop_times`, `stops`, `trips`, `shapes`,
-        `trip_shape_ids_lf` and `lf` attributes reflect the combined data
-        of every feed passed in.
+        The first feed, modified in place.
     """
     if isinstance(feeds,Feed):
         return feeds

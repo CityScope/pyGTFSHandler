@@ -1,27 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Common interface that every GTFS source downloader implements.
+"""``BaseGTFSDownloader``, the interface of every downloader.
 
-This module defines `BaseGTFSDownloader`, the abstract base class that all
-downloaders in this package (`downloaders.mobility_database`,
-`downloaders.transitland`, `downloaders.spain.nap`, ...) inherit from. The
-goal is uniformity: regardless of which catalog a downloader talks to, it
-should be constructed the same way (an optional API key, falling back to an
-environment variable specific to that source), expose the same
-`search_feeds()` / `download_feeds()` shape, and produce results
-(`downloaders.utils.models.GTFSFeedMetadata`) that can be handed to any
-other downloader's `download_feeds()` unchanged.
-
-Concrete subclasses only need to implement `search_feeds()` -- translating
-their source's filters and response shape into a list of
-`GTFSFeedMetadata` -- since `download_feeds()` is provided here via
-`downloaders.utils.download.download_feeds`.
-
-The API key itself is never read from a file hardcoded in this package:
-`__init__` resolves it via `downloaders.utils.config.get_api_key`, which
-checks (in order) the explicit `api_key` argument, the `API_KEY_ENV_VAR`
-environment variable, and an optional local, gitignored API keys file --
-see that module's docstring for the full lookup order and file format.
+Subclasses implement ``search_feeds()`` returning ``GTFSFeedMetadata``; ``download_feeds()`` is shared and
+accepts results of any downloader. The API key is resolved by ``downloaders.utils.config.get_api_key``.
 """
+
+from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from typing import List, Optional
@@ -29,6 +13,11 @@ from typing import List, Optional
 from .utils.config import get_api_key
 from .utils.download import download_feeds
 from .utils.models import GTFSFeedMetadata
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    from typing import Any
 
 
 class BaseGTFSDownloader(ABC):
@@ -63,7 +52,7 @@ class BaseGTFSDownloader(ABC):
         self.api_key = get_api_key(self.SOURCE_NAME, api_key, self.API_KEY_ENV_VAR)
 
     @abstractmethod
-    def search_feeds(self, *args, **kwargs) -> List[GTFSFeedMetadata]:
+    def search_feeds(self, *args: Any, **kwargs: Any) -> List[GTFSFeedMetadata]:
         """Search the source's catalog for GTFS feeds.
 
         Returns:

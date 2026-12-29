@@ -15,8 +15,6 @@ The catalog is cached (`cache_dir`, default the pyGTFSHandler cache) and refresh
 
 from __future__ import annotations
 
-import os
-import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional, Sequence
@@ -25,6 +23,7 @@ import pandas as pd
 import requests
 
 from .base import BaseGTFSDownloader
+from ..cache import get_cache_dir
 from .utils.aoi import AOIType, bbox_from_aoi
 from .utils.models import GTFSFeedMetadata
 
@@ -32,7 +31,7 @@ CATALOG_URL = "https://files.mobilitydatabase.org/feeds_v2.csv"
 
 
 def _default_cache_dir() -> Path:
-    return Path(os.environ.get("PYGTFSHANDLER_CACHE_DIR") or Path(tempfile.gettempdir()) / "pygtfshandler-cache") / "mobility_database"
+    return get_cache_dir("mobility_database", create=False)
 
 
 class MobilityDatabaseCatalog(BaseGTFSDownloader):
@@ -43,7 +42,7 @@ class MobilityDatabaseCatalog(BaseGTFSDownloader):
 
     def __init__(self, cache_dir: Optional[str] = None, max_age_days: float = 7.0) -> None:
         """Args:
-            cache_dir: Folder for the cached catalog (`feeds_v2.csv`). Default: `$PYGTFSHANDLER_CACHE_DIR/mobility_database`.
+            cache_dir: Folder for the cached catalog (`feeds_v2.csv`). Default: the `pygtfshandler/mobility_database` folder of the shared cache root.
             max_age_days: Download the catalog again when the cached copy is older than this.
         """
         self.api_key = None

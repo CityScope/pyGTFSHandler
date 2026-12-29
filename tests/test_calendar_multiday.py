@@ -1,19 +1,7 @@
-"""Specification tests for correct multi-day / overnight time handling.
+"""Multi-day and overnight times.
 
-These encode the *desired* post-refactor behavior described in the project
-refactor plan: every stop_time resolves to an unambiguous `day_offset`
-(0, 1, 2, ...) regardless of whether the source feed encoded overnight trips
-with explicit `>=24:00:00` clock values or by silently wrapping back past
-midnight with no marker at all, and the *real calendar date* used for
-weekday/weekend/holiday classification is `service_date + day_offset`, not
-the nominal `service_date`.
-
-As of the pre-refactor code (`next_day: bool` + `"_night"` service_id
-suffix), none of these are expected to pass — `pyGTFSHandler.feed.Feed.lf`
-has no `day_offset`/`real_date` concept, and the "_night" suffix approach
-only supports a single day of offset. This file is intentionally written
-against the target API so the refactor has a concrete, executable spec to
-turn green. See `/home/miguel/.claude/plans/wild-baking-sparrow.md`.
+Every stop time gets a ``day_offset``, whether the feed writes times past 24:00 or wraps at midnight, and
+days are classified by ``service_date + day_offset``.
 """
 
 from __future__ import annotations

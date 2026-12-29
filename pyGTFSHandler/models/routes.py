@@ -27,11 +27,83 @@ from ..utils.colors import route_id_to_color, contrasting_text_color
 import os
 import warnings
 
-"""
-TODO: LLM prompt like this for route type 3
-Look in the internet if the city has a Bus with High Level of Service and respond to this question: Does the city council or the public transit administrator consider the following row route_id,agency_id,route_short_name,route_long_name,route_desc,route_type,route_url,route_color,route_text_color,route_sort_order,continuous_pickup,continuous_drop_off
-1,c-6392dd86,1,Circular,1 - Circular,3,,ffdd00,000000,21,, of a gtfs routes.txt file called transportes_urbanos_de_vitoria_tuvisa from the city Vitoria-Gasteiz in Euskadi Spain a Bus with High Level of Service or a Bus Rapid Transit? True or False.
-"""
+
+
+def _normalize_route_type_column(routes: pl.LazyFrame) -> pl.LazyFrame:
+    """Resolve route type names and extended codes to GTFS types."""
+    # Identify values that cannot be converted to int directly (e.g. the
+    # named route_type strings GTFS also accepts, like "bus"/"tram").
+    non_convertible = routes.filter(
+        pl.col("route_type").cast(pl.Int64, strict=False).is_null()
+        & pl.col("route_type").is_not_null()
+    ).select("route_type").collect()["route_type"].unique().to_list()
+
+    if non_convertible:
+        routes = routes.with_columns(pl.col("route_type").alias("route_type_orig"))
+        # `gtfs_checker.normalize_route_type` understands the named
+        # strings the GTFS spec also permits for `route_type`
+        # ("bus", "tram", "cable car", ...); resolve those to their
+        # numeric code here, before the extended-code mapping below.
+        resolved_names = {
+            value: gtfs_checker._try_normalize_route_type_name(value)
+            for value in non_convertible
+        }
+        still_unresolved = [v for v, resolved in resolved_names.items() if resolved is None]
+        if still_unresolved:
+            warnings.warn(
+                f"These route_type values could not be converted to int or matched to a "
+                f"known route_type name. Original values kept in route_type_orig column. "
+                f"Unrecognized values: {still_unresolved}"
+            )
+        routes = routes.with_columns(
+            pl.col("route_type").replace(resolved_names).alias("route_type")
+        )
+
+    # Cast column, replacing non-integer values with None
+    routes = (
+        routes
+        .with_columns(
+            pl.col("route_type")
+                .cast(pl.Int64, strict=False)
+                .alias("extended_route_type"),
+        )
+        .with_columns(
+            pl.col("extended_route_type")
+                .map_elements(gtfs_checker.extended_to_standard_route_type,pl.Int64)
+                .alias("route_type"),
+        )
+    )
+
+    # Any row whose route_type was present but resolves to neither a
+    # standard (0-7) nor a known GTFS-extended code is a genuine data
+    # error, not a merely-missing value -- flag it loudly rather than
+    # silently filing it under "-1 unknown". Note some *recognized*
+    # extended categories (e.g. Air/Taxi/Misc Service, 1100-1199 /
+    # 1500-1599 / 1700-1799) legitimately have no standard-GTFS 0-7
+    # analog and also resolve to a null route_type here -- those are
+    # not data errors, so they're excluded from this check via
+    # `is_recognized_extended_route_type` and just kept as unmapped
+    # (filled to -1 below) instead of raising.
+    unmapped = (
+        routes.filter(
+            pl.col("route_type").is_null()
+            & pl.col("extended_route_type").is_not_null()
+        )
+        .select("extended_route_type")
+        .unique()
+        .collect()["extended_route_type"]
+        .to_list()
+    )
+    unmappable = [
+        v for v in unmapped
+        if not gtfs_checker.is_recognized_extended_route_type(v)
+    ]
+    if unmappable:
+        raise Exception(
+            f"routes.txt has route_type value(s) that are neither a standard GTFS "
+            f"route_type (0-7) nor a recognized GTFS-extended route_type code: {unmappable}"
+        )
+    return routes
 
 
 class Routes:
@@ -59,7 +131,7 @@ class Routes:
         route_types: Optional[List[int]] = None,
         check_files:bool=False,
         min_file_id: int=0,
-        collision_registry=None,
+        collision_registry: dict | None = None,
     ) -> None:
         """
         Initializes the Routes class by reading and filtering the routes data.
@@ -114,78 +186,7 @@ class Routes:
         if (routes is None) or (routes.select(pl.len()).collect().item() == 0):
             return None
 
-        # Identify values that cannot be converted to int directly (e.g. the
-        # named route_type strings GTFS also accepts, like "bus"/"tram").
-        non_convertible = routes.filter(
-            pl.col("route_type").cast(pl.Int64, strict=False).is_null()
-            & pl.col("route_type").is_not_null()
-        ).select("route_type").collect()["route_type"].unique().to_list()
-
-        if non_convertible:
-            routes = routes.with_columns(pl.col("route_type").alias("route_type_orig"))
-            # `gtfs_checker.normalize_route_type` understands the named
-            # strings the GTFS spec also permits for `route_type`
-            # ("bus", "tram", "cable car", ...); resolve those to their
-            # numeric code here, before the extended-code mapping below.
-            resolved_names = {
-                value: gtfs_checker._try_normalize_route_type_name(value)
-                for value in non_convertible
-            }
-            still_unresolved = [v for v, resolved in resolved_names.items() if resolved is None]
-            if still_unresolved:
-                warnings.warn(
-                    f"These route_type values could not be converted to int or matched to a "
-                    f"known route_type name. Original values kept in route_type_orig column. "
-                    f"Unrecognized values: {still_unresolved}"
-                )
-            routes = routes.with_columns(
-                pl.col("route_type").replace(resolved_names).alias("route_type")
-            )
-
-        # Cast column, replacing non-integer values with None
-        routes = (
-            routes
-            .with_columns(
-                pl.col("route_type")
-                    .cast(pl.Int64, strict=False)
-                    .alias("extended_route_type"),
-            )
-            .with_columns(
-                pl.col("extended_route_type")
-                    .map_elements(gtfs_checker.extended_to_standard_route_type,pl.Int64)
-                    .alias("route_type"),
-            )
-        )
-
-        # Any row whose route_type was present but resolves to neither a
-        # standard (0-7) nor a known GTFS-extended code is a genuine data
-        # error, not a merely-missing value -- flag it loudly rather than
-        # silently filing it under "-1 unknown". Note some *recognized*
-        # extended categories (e.g. Air/Taxi/Misc Service, 1100-1199 /
-        # 1500-1599 / 1700-1799) legitimately have no standard-GTFS 0-7
-        # analog and also resolve to a null route_type here -- those are
-        # not data errors, so they're excluded from this check via
-        # `is_recognized_extended_route_type` and just kept as unmapped
-        # (filled to -1 below) instead of raising.
-        unmapped = (
-            routes.filter(
-                pl.col("route_type").is_null()
-                & pl.col("extended_route_type").is_not_null()
-            )
-            .select("extended_route_type")
-            .unique()
-            .collect()["extended_route_type"]
-            .to_list()
-        )
-        unmappable = [
-            v for v in unmapped
-            if not gtfs_checker.is_recognized_extended_route_type(v)
-        ]
-        if unmappable:
-            raise Exception(
-                f"routes.txt has route_type value(s) that are neither a standard GTFS "
-                f"route_type (0-7) nor a recognized GTFS-extended route_type code: {unmappable}"
-            )
+        routes = _normalize_route_type_column(routes)
 
         routes = (
             routes

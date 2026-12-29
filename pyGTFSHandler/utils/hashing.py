@@ -1,10 +1,7 @@
 # -*- coding: utf-8 -*-
 """Content-hashing utilities for a GTFS file, folder, or zip archive.
 
-Why this module exists: used to detect whether a previously-downloaded/
-processed GTFS feed has actually changed before re-processing it (e.g. in
-`downloaders`/caching workflows) -- independent of every other concern in
-`utils/` (no polars, no GTFS parsing).
+Used to tell whether a feed changed before processing it again.
 """
 
 import hashlib

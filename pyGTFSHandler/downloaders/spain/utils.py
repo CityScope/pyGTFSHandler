@@ -93,34 +93,15 @@ def resolve_publication_start_date(
     calendar_dates_path: Optional[str],
     candidate_date: datetime,
 ) -> datetime:
-    """Determine a historic publication's true service start date.
-
-    NAP's `/Fichero/historico` only exposes a publication/upload date
-    (`fecha`); that is not necessarily when the feed's own service
-    actually starts (publications are sometimes uploaded ahead of or
-    behind their own `calendar.txt`/`calendar_dates.txt` service period).
-    `_trim_calendars` needs a start date that is actually inside the
-    feed's service period, since it's used as the lower bound when
-    trimming the previous publication's `end_date` in `process_calendar`/
-    `process_calendar_dates`.
-
-    If `candidate_date` (the publication date) falls inside the feed's own
-    combined `calendar.txt`/`calendar_dates.txt` service date range, it is
-    used as-is. Otherwise, it isn't a meaningful anchor for this feed, so
-    the feed's own earliest service date is used instead.
+    """Service start date to use for a historic publication.
 
     Args:
-        calendar_path: Path to the feed's `calendar.txt`, or `None`/a
-            nonexistent path if the feed has none.
-        calendar_dates_path: Path to the feed's `calendar_dates.txt`, or
-            `None`/a nonexistent path if the feed has none.
-        candidate_date: The publication date to validate (NAP's `fecha`).
+        calendar_path: Its ``calendar.txt``, or None.
+        calendar_dates_path: Its ``calendar_dates.txt``, or None.
+        candidate_date: Publication date.
 
     Returns:
-        `candidate_date` if it falls inside the feed's service date
-        range, otherwise the feed's earliest service date. Falls back to
-        `candidate_date` unchanged if no service dates could be read from
-        either file.
+        ``candidate_date`` if inside the feed's service dates or none can be read, else the first service date.
     """
     min_date, max_date = None, None
 
@@ -162,27 +143,17 @@ def process_calendar(
     day_separation: int,
     calendar_path: str,
 ) -> Tuple[Optional[int], datetime]:
-    """Trim a historic `calendar.txt` so it stops before the next publication.
-
-    Used while stitching together successive NAP GTFS publications: caps
-    `end_date` at whichever comes first among `file_date + day_separation`
-    days, the file's own minimum `end_date`, or the next candidate
-    publication date in `possible_dates`.
+    """Trim a historic ``calendar.txt`` so it ends before the next publication.
 
     Args:
-        path: Path to the source `calendar.txt`.
-        file_date: Publication date of this GTFS file.
-        possible_dates: Candidate dates of subsequent publications, in
-            chronological order.
-        day_separation: Minimum number of days a publication is assumed to
-            stay valid for, if service periods don't force it shorter.
-        calendar_path: Path to write the trimmed `calendar.txt` to.
+        path: Source ``calendar.txt``.
+        file_date: Publication date.
+        possible_dates: Later publication dates, in order.
+        day_separation: Minimum days a publication stays valid.
+        calendar_path: Where to write the result.
 
     Returns:
-        A tuple `(next_index, min_end_date)`: `next_index` is the index
-        into `possible_dates` of the publication that should follow this
-        one (or `None` if none qualifies), and `min_end_date` is the
-        computed cutoff date.
+        ``(next_index, min_end_date)``: next publication in ``possible_dates`` (or None) and the cut date.
     """
     sep = _sniff_separator(path)
     df = pd.read_csv(path, dtype=str, sep=sep)
@@ -230,29 +201,19 @@ def process_calendar_dates(
     next_index: Optional[int] = None,
     has_calendar: bool = True,
 ) -> Tuple[Optional[int], Optional[datetime]]:
-    """Trim a historic `calendar_dates.txt` to match the stitched period.
-
-    Companion to `process_calendar`, used for GTFS publications that rely
-    on (or supplement with) `calendar_dates.txt` exceptions rather than a
-    plain weekly `calendar.txt` pattern.
+    """Trim a historic ``calendar_dates.txt`` to the same period.
 
     Args:
-        path: Path to the source `calendar_dates.txt`.
-        file_date: Publication date of this GTFS file.
-        possible_dates: Candidate dates of subsequent publications, in
-            chronological order.
-        day_separation: Minimum number of days a publication is assumed to
-            stay valid for, if service exceptions don't force it shorter.
-        calendar_dates_path: Path to write the trimmed
-            `calendar_dates.txt` to.
-        next_index: Index into `possible_dates` already selected by
-            `process_calendar`, if this file also has a `calendar.txt`.
-        has_calendar: Whether this publication also has a `calendar.txt`
-            (only affects a diagnostic warning).
+        path: Source ``calendar_dates.txt``.
+        file_date: Publication date.
+        possible_dates: Later publication dates, in order.
+        day_separation: Minimum days a publication stays valid.
+        calendar_dates_path: Where to write the result.
+        next_index: Index already chosen by ``process_calendar``.
+        has_calendar: Whether the publication has ``calendar.txt`` (for a warning).
 
     Returns:
-        A tuple `(next_index, cutoff_date)`, with the same meaning as
-        `process_calendar`'s return value.
+        ``(next_index, cutoff_date)`` as in ``process_calendar``.
     """
     sep = _sniff_separator(path)
     df = pd.read_csv(path, dtype=str, sep=sep)

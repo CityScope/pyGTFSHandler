@@ -69,21 +69,18 @@ def round_trip_minutes(one_way_km: float, speed_kmh: float, layover: float = LAY
 def headway_from_fleet(fleet: float, one_way_km: float, speed_kmh: float, *, layover: float = LAYOVER_SHARE,
                        maintenance: float = MAINTENANCE_SHARE, spare: float = SPARE_SHARE, loop: bool = False,
                        min_headway: Optional[float] = MIN_HEADWAY_MIN, max_headway: Optional[float] = MAX_HEADWAY_MIN) -> float:
-    """Headway in minutes of ONE line served by `fleet` vehicles: round-trip minutes / vehicles in service.
-
-    The result is clamped to `[min_headway, max_headway]` (pass None to disable); the clamp is the "documented cautious value"
-    of the decision order in the methodology -- say so in the feed's ASSUMED.md when it is hit.
+    """Headway in minutes of one line run by ``fleet`` vehicles, clamped to the limits.
 
     Args:
         fleet: Vehicles owned.
-        one_way_km: Line length one way.
+        one_way_km: One-way length.
         speed_kmh: Commercial speed.
         layover: Terminal layover share.
         maintenance: Share in maintenance.
         spare: Share kept as spares.
-        loop: A loop line.
-        min_headway: Lower clamp in minutes (None: no clamp).
-        max_headway: Upper clamp in minutes (None: no clamp).
+        loop: Whether the line is a loop.
+        min_headway: Lower clamp (None: none).
+        max_headway: Upper clamp (None: none).
 
     Returns:
         Headway in minutes.
@@ -104,23 +101,17 @@ def headway_from_fleet(fleet: float, one_way_km: float, speed_kmh: float, *, lay
 
 def split_fleet(fleet: float, lines: Mapping[str, Mapping[str, float]], *, method: str = "equal_headway",
                 maintenance: float = MAINTENANCE_SHARE, spare: float = SPARE_SHARE) -> Dict[str, Dict[str, float]]:
-    """Divide ONE fleet among the lines it serves and return each line's vehicles and headway.
-
-    `lines` = `{line: {"round_trip_min": float, "weight": float (optional, default 1)}}` (use `round_trip_minutes` for the first).
-
-    * `method="equal_headway"` (default; right when an operator runs a branch network as one system): every line gets the same
-      headway `h = sum(round trips) / vehicles_in_service`, so a long line gets more vehicles than a short one.
-    * `method="weighted"`: vehicles are split in proportion to `weight` (e.g. the share of passengers, or of buses the operator says
-      it assigns), then each line's headway is its round trip / its vehicles. Use it when the lines are known to differ.
-
-    Returns `{line: {"vehicles": float, "headway_min": float}}`; `sum(vehicles) == vehicles_in_service(fleet)`.
+    """Split one fleet among lines.
 
     Args:
-        fleet: Vehicles owned by the operator.
-        lines: ``{line: {"round_trip_min": ..., "weight": ...}}``.
-        method: ``"equal_headway"`` or ``"weighted"``.
+        fleet: Vehicles owned.
+        lines: ``{line: {"round_trip_min": float, "weight": float (optional)}}``.
+        method: ``"equal_headway"`` (same headway everywhere) or ``"weighted"`` (vehicles by weight).
         maintenance: Share in maintenance.
         spare: Share kept as spares.
+
+    Returns:
+        ``{line: {"vehicles": float, "headway_min": float}}``.
 
     Raises:
         ValueError: With no line or no vehicle in service.
@@ -233,7 +224,7 @@ def frequency_rows(trip_id: str, windows: Sequence[Tuple[str, str, float]]) -> L
     return rows
 
 
-def write_frequencies(folder, rows: Iterable[Mapping[str, object]]) -> Path:
+def write_frequencies(folder: str | os.PathLike, rows: Iterable[Mapping[str, object]]) -> Path:
     """Write (replace) `frequencies.txt` in a feed folder.
 
     Args:
@@ -252,7 +243,7 @@ def write_frequencies(folder, rows: Iterable[Mapping[str, object]]) -> Path:
     return path
 
 
-def stagger_feed(folder, skip_types: Sequence[int] = (1,)) -> int:
+def stagger_feed(folder: str | os.PathLike, skip_types: Sequence[int] = (1,)) -> int:
     """Give every frequency-based trip its own phase so independent lines do not depart on the same seconds.
 
     Synthetic feeds start many windows on the same minute with round headways; the scoring merges departures at the same second

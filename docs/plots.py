@@ -4,7 +4,7 @@
 Not part of the published site or the package -- a standalone script you run
 locally to (re)generate `docs/assets/img/*.jpg`. Reuses the same plotting
 helpers (`pyGTFSHandler.plots.example_notebooks`) and synthetic Y-shaped test
-network (`tests.example_gtfs`) that `examples/direction_and_headway_methodology.ipynb`
+network (`tests.example_gtfs`) that `examples/headway_and_direction_methodology.ipynb`
 uses, plus two new small figures (frequency expansion, calendar resolution)
 built directly from `Feed`/`Calendar` for the other methodology pages.
 
@@ -28,14 +28,12 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from pyGTFSHandler import Feed
 from pyGTFSHandler.models.calendar import Calendar
-from pyGTFSHandler.models.shapes import _reconcile_fwd_bwd, _split_angle
 from pyGTFSHandler.plots.example_notebooks import (
     compute_headway,
-    plot_bearing_correction,
     plot_departure_timeline,
     plot_headway_bar,
     plot_network,
-    plot_widest_gap_circle,
+    write_shape_test_feed,
 )
 from pyGTFSHandler.utils.colors import CB_BLACK, CB_BLUE, CB_GREEN, CB_ORANGE, CB_VERMILLION
 from tests.example_gtfs import Y_STOP_COORDS as STOP_COORDS
@@ -62,7 +60,7 @@ def savefig(fig, name: str) -> None:
 def fig_network_and_headway_grouping(feeds: dict) -> None:
     """For methodology/direction-headway.md: the Y-network, and why
     grouping by `route_id` gives a different (wrong) trunk headway than
-    grouping by geometric `shape_direction`."""
+    grouping by `shape_direction`."""
     fig, ax = plt.subplots(figsize=(7.5, 6))
     plot_network(
         ax,
@@ -105,33 +103,6 @@ def fig_network_and_headway_grouping(feeds: dict) -> None:
     savefig(fig, "headway_grouping_comparison.jpg")
 
 
-def fig_bearing_correction_and_split(feeds: dict) -> None:
-    """For methodology/direction-headway.md: reconciling forward/backward
-    shape bearings at a stop, then splitting them into direction bins via
-    the widest-gap rule."""
-    feed = Feed(str(feeds["diff_routes"]))
-    bearings = (
-        feed.shapes.stop_shapes.filter(pl.col("stop_id") == "S3")
-        .select(["shape_id", "shape_direction", "shape_direction_backwards"])
-        .collect()
-    )
-    raw = {row["shape_id"]: (row["shape_direction"], row["shape_direction_backwards"]) for row in bearings.iter_rows(named=True)}
-    shape_colors = {sid: (CB_BLUE if i == 0 else CB_ORANGE) for i, sid in enumerate(raw)}
-
-    fig, ax = plt.subplots(figsize=(6, 6.5), subplot_kw={"aspect": "equal"})
-    plot_bearing_correction(fig, ax, raw, shape_colors, _reconcile_fwd_bwd)
-    ax.set_title("Forward/backward bearings at S3, before and after 180 deg correction", fontsize=12)
-    savefig(fig, "bearing_correction.jpg")
-
-    corrected = {sid: _reconcile_fwd_bwd(fwd, bwd) for sid, (fwd, bwd) in raw.items()}
-    split = _split_angle(corrected)
-
-    fig, ax = plt.subplots(figsize=(6, 6), subplot_kw={"aspect": "equal"})
-    plot_widest_gap_circle(ax, corrected, split, shape_colors)
-    ax.set_title("Widest-gap split into direction bins", fontsize=12)
-    savefig(fig, "widest_gap_split.jpg")
-
-
 def fig_combined_departures(feeds: dict) -> None:
     """For methodology/direction-headway.md: two independently-scheduled
     services sharing a trunk edge don't just "interleave" into a clean
@@ -150,11 +121,10 @@ def fig_combined_departures(feeds: dict) -> None:
     savefig(fig, "combined_departures_timeline.jpg")
 
 
-def fig_frequency_expansion() -> None:
+def fig_frequency_expansion(gtfs_dir: Path) -> None:
     """For methodology/frequencies.md: `frequencies.txt`'s headway-based
     trips (T1: every 10 min, T3: every 15 min, both 07:00-09:00) expanded
     into concrete departure times."""
-    gtfs_dir = REPO_ROOT / "examples" / "test_files" / "shape_test"
     feed = Feed(str(gtfs_dir))
 
     freq_lf = pl.read_csv(gtfs_dir / "frequencies.txt")
@@ -269,9 +239,8 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         feeds = build_y_shape_variants(Path(tmp))
         fig_network_and_headway_grouping(feeds)
-        fig_bearing_correction_and_split(feeds)
         fig_combined_departures(feeds)
-    fig_frequency_expansion()
+        fig_frequency_expansion(write_shape_test_feed(Path(tmp) / "shape_test"))
     fig_calendar_resolution()
 
 

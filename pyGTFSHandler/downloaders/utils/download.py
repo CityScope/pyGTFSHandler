@@ -21,6 +21,7 @@ from tqdm import tqdm
 
 from ...utils import io
 from .models import GTFSFeedMetadata
+from .feed_bbox import write_feed_bbox
 from .naming import build_feed_filename
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,37 @@ def robust_get(url: str, timeout: int = 60, headers: Optional[Dict[str, str]] = 
     raise last
 
 
+def _unzip_downloads(unzip: bool, zip_paths: list[str]) -> list[str]:
+    """Unzip the downloaded ZIPs if asked and save each feed's stop bbox."""
+    if not unzip:
+        for p in zip_paths:
+            write_feed_bbox(p)   # the box of the stops is saved with every feed
+        return zip_paths
+
+    unzipped_count = 0
+    result_paths = []
+    for path in zip_paths:
+        if path.endswith(".zip"):
+            try:
+                result_paths.append(io.unzip(path))
+            except Exception as e:
+                logger.error(f"Skipping unreadable feed '{path}': {e}")
+                if os.path.exists(path):
+                    os.remove(path)
+                continue
+            os.remove(path)
+            unzipped_count += 1
+        else:
+            result_paths.append(path)
+
+    if unzipped_count > 0:
+        logger.info(f"Successfully unzipped {unzipped_count} feeds.")
+    for p in result_paths:
+        write_feed_bbox(p)   # the box of the stops is saved with every feed (also the ones that were already on disk)
+
+    return result_paths
+
+
 def download_feeds(
     feeds: List[GTFSFeedMetadata],
     download_folder: str,
@@ -116,33 +148,22 @@ def download_feeds(
     max_workers: int = 6,
     per_host: int = 2,
 ) -> List[str]:
-    """Download a list of GTFS feeds to a folder.
+    """Download feeds as zips, in parallel but limited per server.
 
-    Streams each feed's `download_url` into `download_folder` as a ZIP
-    file. Feeds that already have a matching ZIP or extracted folder on
-    disk are skipped unless `overwrite` is set. Feeds with no usable
-    `download_url` are skipped with a warning.
+    Feeds already on disk are kept unless ``overwrite``; failed or refused ones are logged and skipped.
 
     Args:
-        feeds: Feeds to download, as returned by a downloader's
-            `search_feeds()`.
-        download_folder: Directory to store (and, if `unzip`, extract) the
-            downloaded feeds into. Created if it doesn't exist.
-        overwrite: If True, re-download and replace files that already
-            exist on disk.
-        unzip: If True, extract each ZIP after downloading and delete the
-            ZIP file, returning paths to the extracted folders.
-        request_timeout: Timeout in seconds for each download request.
-        headers: Optional HTTP headers sent with every download request,
-            for sources (e.g. Spain's NAP) whose download links require
-            authentication.
-        max_workers: Feeds downloaded at the same time (different servers in parallel).
-        per_host: At most this many at once from the same server (a server that sees a burst blocks the address).
+        feeds: Feeds from a downloader's ``search_feeds``.
+        download_folder: Destination folder.
+        overwrite: Download again if present.
+        unzip: Extract and delete the zips.
+        request_timeout: Seconds per request.
+        headers: Extra HTTP headers, e.g. for authentication.
+        max_workers: Simultaneous downloads.
+        per_host: Simultaneous downloads per server.
 
     Returns:
-        Absolute paths to the downloaded feeds (ZIP files, or extracted
-        folders if `unzip` is True), in the same order as `feeds`
-        (skipped feeds are simply absent).
+        Paths in the order of ``feeds``, skipped ones absent.
     """
     os.makedirs(download_folder, exist_ok=True)
     logged_overwrite = False
@@ -216,26 +237,4 @@ def download_feeds(
 
     logger.info(f"Successfully downloaded {len(zip_paths)} feeds.")
 
-    if not unzip:
-        return zip_paths
-
-    unzipped_count = 0
-    result_paths = []
-    for path in zip_paths:
-        if path.endswith(".zip"):
-            try:
-                result_paths.append(io.unzip(path))
-            except Exception as e:
-                logger.error(f"Skipping unreadable feed '{path}': {e}")
-                if os.path.exists(path):
-                    os.remove(path)
-                continue
-            os.remove(path)
-            unzipped_count += 1
-        else:
-            result_paths.append(path)
-
-    if unzipped_count > 0:
-        logger.info(f"Successfully unzipped {unzipped_count} feeds.")
-
-    return result_paths
+    return _unzip_downloads(unzip, zip_paths)

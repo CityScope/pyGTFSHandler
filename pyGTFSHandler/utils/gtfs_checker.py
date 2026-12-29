@@ -1,36 +1,14 @@
 # -*- coding: utf-8 -*-
-"""GTFS file discovery, per-field parsing/normalization, and structural
-validation (missing files, malformed rows, folder/zip unpacking).
+"""GTFS file checks and value parsing.
 
-Why this module exists and how it's organized:
------------------------------------------------
-- **Structural checks** (`preprocess_gtfs`, `MANDATORY_FILES`/
-  `FILE_PAIRS`): before any file is parsed at all, this confirms the
-  mandatory GTFS files (or an acceptable alternative, e.g. `calendar.txt`
-  *or* `calendar_dates.txt`) are present, and that a zip/folder is laid out
-  as expected (`unzip` transparently handles zips with all files at the
-  archive root vs. nested one level under a single subfolder).
-- **Row-level parsing** (`validate_and_load_csv`, `try_parse_line`,
-  `normalize_df`): a slower, Python-level per-row parser used only when
-  `check_files=True`, which tolerates ragged/malformed rows (wrong column
-  count, garbage values in a typed column) by dropping just the offending
-  row (with a warning) rather than failing the whole file, and can write a
-  sibling `_errors.txt` alongside the source file with the excluded rows for
-  inspection. The fast path (`check_files=False`, used internally once a
-  feed's structure is already known-good) skips straight to `pl.scan_csv`.
-- **Field-level normalization** (`parse_date`, `parse_time`,
-  `normalize_route_type`/`extended_to_standard_route_type`,
-  `normalize_string`): the actual per-value parsing/cleaning rules (date
-  formats, GTFS standard vs. "extended"/Transmodel route_type codes, accent
-  and whitespace normalization for id-like strings) that both the row-level
-  parser above and the fast polars-native loaders in `utils.py` rely on for
-  a single, shared definition of "what counts as valid."
+- ``preprocess_gtfs``: before parsing, confirm mandatory files or their alternatives (``MANDATORY_FILES``,
+  ``FILE_PAIRS``); ``unzip`` handles files at the zip root or in one subfolder.
+- ``validate_and_load_csv``, ``try_parse_line``, ``normalize_df``: row-by-row parser for ``check_files=True``;
+  bad rows are dropped with a warning and can be written to ``_errors.txt``.
+- ``parse_date``, ``parse_time``, ``normalize_route_type``, ``normalize_string``: the definition of a valid
+  value, shared with the polars loaders.
 
-This module intentionally has no notion of GTFS *semantics* beyond
-individual files (e.g. it doesn't check that a `stop_times.txt` `trip_id`
-exists in `trips.txt` -- that's a cross-file referential-integrity concern
-handled where both files are already loaded, e.g. in
-`models/stop_times.py`/`models/stops.py`).
+References between files are checked by the models, not here.
 """
 
 import polars as pl
@@ -47,7 +25,7 @@ import shutil
 import unicodedata
 import copy
 
-def parse_date(d) -> str:
+def parse_date(d: Any) -> str:
     """
     Parse a date from various formats and return an int in YYYYMMDD format.
 
@@ -232,33 +210,14 @@ def get_df_schema_dict(path: str) -> Tuple[Dict[str, Any], List[str]]:
 # CSV FORMAT DETECTION
 # ------------------------------
 def normalize_string(s: str, *, strict: bool = True) -> str:
-    """
-    Normalize a string:
-
-    - Converts accented characters to ASCII.
-    - Strips leading/trailing whitespace in all cases.
-
-    strict=True:
-        - Lowercase
-        - Replace spaces (and multiple consecutive spaces) with a single underscore
-        - Keep only a-z, 0-9, and underscores
-        - Discard all other symbols
-
-    strict=False:
-        - Preserve case and spaces
-        - Keep URL-safe characters: a-zA-Z0-9-_.~:/?#[]@!$&'()*+,;=
-        - Collapse multiple spaces into a single space
-
-    Parameters:
-        s (str): Input string
-        strict (bool): Whether to apply strict rules
-
-    Returns:
-        str: Normalized string
+    """Convert to ASCII, trim and clean a string.
 
     Args:
         s: Text.
-        strict: Strict mode (see above).
+        strict: True: lowercase, ``_`` for spaces, only ``a-z0-9_``. False: keep case, spaces and URL characters.
+
+    Returns:
+        The cleaned text.
     """
     if not isinstance(s, str):
         raise TypeError("Input must be a string.")
@@ -284,27 +243,13 @@ def normalize_string(s: str, *, strict: bool = True) -> str:
     return s.strip()
 
 def normalize_df(lf: pl.LazyFrame | pl.DataFrame) -> pl.LazyFrame | pl.DataFrame:
-    """
-    Normalize both column names and string values in a Polars LazyFrame or DataFrame.
-
-    Column names:
-    - Lowercased, stripped of spaces and special characters.
-
-    String columns (pl.Utf8):
-    - Strip leading/trailing whitespace.
-    - Remove diacritical marks (accents) from characters.
-    - Optionally preserve uppercase (used here to keep valid URL casing).
-    - Retain all valid URL characters.
-    - Remove invalid characters.
-
-    Parameters:
-        lf (pl.LazyFrame | pl.DataFrame): Input LazyFrame or DataFrame.
-
-    Returns:
-        pl.LazyFrame | pl.DataFrame: The normalized LazyFrame or DataFrame.
+    """Normalise column names and string values.
 
     Args:
-        lf: Input LazyFrame or DataFrame.
+        lf: LazyFrame or DataFrame.
+
+    Returns:
+        The cleaned frame.
     """
     # Get the schema to avoid triggering expensive computation in lazy mode
     schema = lf.collect_schema()

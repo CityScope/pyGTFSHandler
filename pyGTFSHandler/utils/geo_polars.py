@@ -1,28 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Polars-native geometry, distance, and general-purpose polars utilities
-shared across `models/`.
+"""Polars geometry and expression helpers.
 
-Why this module exists: distance and clustering calculations were previously
-scattered inline (in `models/stops.py`, `models/shapes.py`) and leaned on
-`geopandas`/`shapely`/`sklearn` for things that are actually simple, fast
-polars expressions once written out explicitly -- great-circle (haversine)
-distance between EPSG:4326 lon/lat points, and grid-bucketing points so nearby
-candidate pairs can be found without an all-pairs cross join. Consolidating
-these here means `Stops.group_stops` and `Shapes` reuse identical, tested
-distance math instead of drifting apart, and keeps `stops.py`/`shapes.py`
-from growing past a readable size.
-
-All GTFS coordinates are EPSG:4326 (plain lon/lat degrees), so a closed-form
-haversine expression is used directly on those columns -- this is both exact
-enough for transit-scale distances (unlike a flat-earth/UTM approximation,
-which distorts more the further a feed's stops are from its UTM zone's
-central meridian) and avoids any external network/reprojection dependency.
-
-This module also holds the handful of non-geometry polars expression helpers
-(`filter_by_id_column`, `mean_angle`, `max_separation_angle`) that don't
-belong in any of the other, more specific `utils/` modules -- they're
-polars-expression utilities in the same spirit as the distance/grid helpers
-above, just not geometric ones.
+Haversine distance and grid cells on EPSG:4326 coordinates (accurate at transit scale, no reprojection),
+shared by stop clustering and shapes, plus ``filter_by_id_column``, ``mean_angle`` and
+``max_separation_angle``.
 """
 
 from __future__ import annotations

@@ -11,6 +11,8 @@ class. `normalize_time_expr` and `SECS_PER_DAY` are imported from
 definition of "how a GTFS time string is parsed."
 """
 
+from __future__ import annotations
+
 import polars as pl
 from typing import List, Optional, Tuple
 import warnings
@@ -19,6 +21,103 @@ from ..utils import gtfs_checker
 from ..utils import io
 from ..utils.time_parsing import normalize_time_expr, SECS_PER_DAY
 from ..utils import geo_polars
+from ..utils.timetabled_frequencies import is_timetable
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    from pathlib import Path
+
+
+def _frequency_times_to_seconds(frequencies: pl.LazyFrame) -> pl.LazyFrame:
+    """Convert window times to seconds and drop invalid rows."""
+    # Safely cast times to seconds
+    frequencies = frequencies.with_columns([
+        (
+            (pl.col("start_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
+            + (pl.col("start_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
+            + (pl.col("start_time").str.slice(6, 2).cast(pl.Int32, strict=False))
+        ).alias("start_time"),
+
+        (
+            (pl.col("end_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
+            + (pl.col("end_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
+            + (pl.col("end_time").str.slice(6, 2).cast(pl.Int32, strict=False))
+        ).alias("end_time"),
+
+        pl.lit(False).alias("next_day"),
+        pl.col("trip_id").alias("orig_trip_id"),
+    ])
+
+    # Lazily count rows with invalid times
+    null_count_expr = (
+        (pl.col("start_time").is_null() | pl.col("end_time").is_null())
+        .sum()
+        .alias("num_invalid_rows")
+    )
+
+    null_count_df = frequencies.select(null_count_expr).collect()
+    num_invalid_rows = null_count_df.item()  # scalar count
+
+    # Drop invalid rows
+    frequencies = frequencies.filter(
+        pl.col("start_time").is_not_null() & pl.col("end_time").is_not_null()
+    )
+
+    # Warn if any rows were removed
+    if num_invalid_rows > 0:
+        warnings.warn(f"{num_invalid_rows} rows dropped due to invalid start/end times.", UserWarning)
+    return frequencies
+
+
+def _repeat_trips_by_delta(stop_times: pl.LazyFrame, delta_times: pl.LazyFrame) -> pl.LazyFrame:
+    """Add one trip copy per headway offset of midnight-crossing frequencies."""
+    stop_times = (
+        stop_times.join(
+            delta_times.select(["trip_id", "delta_time", "headway_secs"]),
+            on="trip_id",
+            how="left",
+        )
+        .explode("delta_time")
+        .with_columns(pl.col("delta_time").fill_null(0).alias("delta_time"))
+        .with_columns(
+            (pl.col("arrival_time") + pl.col("delta_time")).alias("arrival_time"),
+            (pl.col("departure_time") + pl.col("delta_time")).alias(
+                "departure_time"
+            ),
+            (
+                pl.when(pl.col("delta_time") != 0)
+                .then(
+                    pl.concat_str(
+                        pl.col("trip_id"),
+                        pl.lit("_"),
+                        (pl.col("delta_time") / pl.col("headway_secs"))
+                        .ceil()
+                        .cast(int),
+                    )
+                )
+                .otherwise(pl.col("trip_id"))
+            ).alias("trip_id"),
+        )
+        .with_columns(
+            # Each shifted instance starts its own day_offset count from 0
+            # (it is a fresh trip departing at `delta_time` past the
+            # template's first stop); if adding `delta_time` pushed this
+            # stop's time past 24h, recover that as a day_offset increment
+            # exactly like `_normalize_times` does for ordinary trips.
+            pl.when(pl.col("delta_time") > 0)
+            .then(pl.col("departure_time") // SECS_PER_DAY)
+            .otherwise(pl.col("day_offset"))
+            .alias("day_offset")
+        )
+        .with_columns(
+            (pl.col("arrival_time") % SECS_PER_DAY).alias("arrival_time"),
+            (pl.col("departure_time") % SECS_PER_DAY).alias("departure_time"),
+        )
+        .with_columns((pl.col("day_offset") > 0).alias("next_day"))
+        .drop("delta_time", "headway_secs")
+    )
+    return stop_times
 
 
 class FrequenciesMixin:
@@ -107,44 +206,32 @@ class FrequenciesMixin:
         #     ]
         # )
 
-        # Safely cast times to seconds
-        frequencies = frequencies.with_columns([
-            (
-                (pl.col("start_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
-                + (pl.col("start_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
-                + (pl.col("start_time").str.slice(6, 2).cast(pl.Int32, strict=False))
-            ).alias("start_time"),
-
-            (
-                (pl.col("end_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
-                + (pl.col("end_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
-                + (pl.col("end_time").str.slice(6, 2).cast(pl.Int32, strict=False))
-            ).alias("end_time"),
-
-            pl.lit(False).alias("next_day"),
-            pl.col("trip_id").alias("orig_trip_id"),
-        ])
-
-        # Lazily count rows with invalid times
-        null_count_expr = (
-            (pl.col("start_time").is_null() | pl.col("end_time").is_null())
-            .sum()
-            .alias("num_invalid_rows")
-        )
-
-        null_count_df = frequencies.select(null_count_expr).collect()
-        num_invalid_rows = null_count_df.item()  # scalar count
-
-        # Drop invalid rows
-        frequencies = frequencies.filter(
-            pl.col("start_time").is_not_null() & pl.col("end_time").is_not_null()
-        )
-
-        # Warn if any rows were removed
-        if num_invalid_rows > 0:
-            warnings.warn(f"{num_invalid_rows} rows dropped due to invalid start/end times.", UserWarning)
+        frequencies = _frequency_times_to_seconds(frequencies)
 
         return frequencies
+
+    def _drop_timetabled_frequencies(self, stop_times, frequencies, trips) -> Optional[pl.LazyFrame]:
+        """`frequencies` without the feeds whose trips are already listed one by one in `stop_times.txt` (see
+        `utils.timetabled_frequencies`); None when nothing is left.
+
+        Args:
+            stop_times: Stop times (s).
+            frequencies: The rows of `frequencies.txt` (s).
+            trips: Trips.
+        """
+        f = frequencies.collect()
+        first = (
+            stop_times.join(f.lazy().select("trip_id").unique(), on="trip_id", how="semi")
+            .group_by("trip_id").agg(pl.col("departure_time").min().alias("first_dep")).collect()
+        )
+        names = trips.collect_schema().names()
+        t = trips.select([c for c in ("trip_id", "route_id", "direction_id", "service_id") if c in names]).collect()
+        parts = f.partition_by("file_id", maintain_order=True) if "file_id" in f.columns else [f]
+        left = [p for p in parts if not is_timetable(p, first, t)]
+        n = f.height - sum(p.height for p in left)
+        if n:
+            warnings.warn(f"{n} rows of frequencies.txt ignored: their trips are a timetable, each with its own departure time.")
+        return pl.concat(left).lazy() if left else None
 
     def _filter_repeated_frequencies_with_trips(self, frequencies, trips):
         cols = frequencies.collect_schema().names()
@@ -154,7 +241,7 @@ class FrequenciesMixin:
             ),
             on="trip_id",
             how="inner",
-        ).unique(
+        ).sort(["trip_id", "start_time", "end_time", "headway_secs"]).unique(
             [
                 "service_id",
                 "trip_headsign",
@@ -163,7 +250,9 @@ class FrequenciesMixin:
                 "start_time",
                 "end_time",
                 "headway_secs",
-            ]
+            ],
+            keep="first",
+            maintain_order=True,
         )
 
         return frequencies.select(cols)
@@ -178,9 +267,10 @@ class FrequenciesMixin:
 
         stop_times_cols = stop_times.collect_schema().names()
 
-        # Build frequencies with orig_trip_id and suffixed trip_id if duplicated
+        # Build frequencies with orig_trip_id and suffixed trip_id if duplicated, numbered in time order
         frequencies = (
-            frequencies.with_columns(
+            frequencies.sort(["trip_id", "start_time", "end_time", "headway_secs"])
+            .with_columns(
                 [
                     pl.col("trip_id").count().over("trip_id").alias("trip_count"),
                     pl.col("trip_id").cum_count().over("trip_id").alias("suffix_index"),
@@ -232,44 +322,16 @@ class FrequenciesMixin:
     def _reconcile_frequency_windows(
         self, frequencies: pl.LazyFrame, check_files: bool = False
     ) -> pl.LazyFrame:
-        """
-        Walks each trip's chain of `frequencies.txt` windows (all rows sharing
-        a `trip_id`, sorted by `start_time` -- i.e. one calendar day's worth of
-        windows for that trip; a midnight-spanning window has already been
-        split into two separate `trip_id`s by `_frequencies_midnight_crossing`
-        before this runs, so each chain here never itself crosses midnight)
-        and reconciles each window's `end_time` against its own `headway_secs`,
-        propagating the effect onto the following window so the whole day's
-        chain fits together with no overlaps and no unreachable trailing
-        period.
+        """Round each trip's window ends up to whole headways and remove the resulting overlaps.
 
-        For every window except the last one of the trip's chain:
-        - If `(end_time - start_time)` is already an exact multiple of
-          `headway_secs`, nothing is changed.
-        - Otherwise, `end_time` is pushed UP to the next exact multiple
-          (`start_time + ceil((end_time - start_time) / headway_secs) *
-          headway_secs`). No trip is ever generated exactly at `end_time`
-          (departure generation elsewhere already treats `end_time` as an
-          exclusive bound), so this does not create a new trip at the new
-          `end_time` -- it only moves the boundary out to the next clean grid
-          point past it, without changing which departures exist.
-        - Because that can now push `end_time` past the *next* window's
-          `start_time`, the next window is reconciled in turn: if the new
-          `end_time` is beyond the next window's `start_time`, that next
-          window's `start_time` is pulled forward to match; if the new
-          `end_time` reaches or passes the next window's `end_time` too, that
-          next window is entirely subsumed and dropped, and reconciliation
-          continues against the window after it.
-        - The last window of a trip's chain is never touched (neither its
-          `start_time` nor `end_time`), so a day's service never appears to
-          extend past its originally declared end.
+        The last window of a trip is never changed.
 
         Args:
-            frequencies (pl.LazyFrame): The frequencies LazyFrame.
-            check_files (bool): Unused; kept for call-site compatibility.
+            frequencies: Frequency windows.
+            check_files: Not used.
 
         Returns:
-            pl.LazyFrame: Frequencies LazyFrame with reconciled windows.
+            The adjusted windows.
         """
         import math
 
@@ -503,33 +565,14 @@ class FrequenciesMixin:
     def _midnight_frequencies_to_stop_times(
         self, stop_times: pl.LazyFrame, frequencies: pl.LazyFrame
     ) -> Tuple[pl.LazyFrame, pl.LazyFrame]:
-        """
-        Expands frequency-based trips into explicit stop time records.
-
-        This method is crucial for handling services defined in `frequencies.txt`.
-        It specifically targets frequency definitions where a trip's duration could
-        cause it to end after midnight. In such cases, the `next_day` status would
-        change depending on the departure time, which cannot be represented by a
-        single, simple frequency rule.
-
-        The method works by:
-        1. Identifying frequency entries for trips that might cross midnight.
-        2. Calculating the series of departure time offsets (`delta_time`) needed to
-           generate each individual trip within the frequency window.
-        3. Creating new, time-shifted copies of the base trip's stop times for each offset.
-        4. Assigning new, unique `trip_id`s to these generated trips, while preserving
-           the original template ID in `orig_trip_id`.
-        5. Adjusting the frequency window to exclude the now-explicitly-generated trips,
-           preventing double counting.
+        """Turn the departures of windows that can run past midnight into explicit trips.
 
         Args:
-            stop_times (pl.LazyFrame): The main stop_times LazyFrame, containing trip templates.
-            frequencies (pl.LazyFrame): The frequencies LazyFrame, which will be expanded.
+            stop_times: Stop times with trip templates.
+            frequencies: Frequency windows.
 
         Returns:
-            Tuple[pl.LazyFrame, pl.LazyFrame]: A tuple containing:
-                - The updated stop_times LazyFrame with the newly generated trips.
-                - The updated frequencies LazyFrame with adjusted time windows.
+            ``(stop_times, frequencies)``: with the new trips, and with those windows shortened.
         """
         midnight_frequencies = frequencies.filter(
             pl.col("end_time") + pl.col("shape_total_travel_time") >= SECS_PER_DAY
@@ -564,51 +607,7 @@ class FrequenciesMixin:
             ]
         )
 
-        stop_times = (
-            stop_times.join(
-                delta_times.select(["trip_id", "delta_time", "headway_secs"]),
-                on="trip_id",
-                how="left",
-            )
-            .explode("delta_time")
-            .with_columns(pl.col("delta_time").fill_null(0).alias("delta_time"))
-            .with_columns(
-                (pl.col("arrival_time") + pl.col("delta_time")).alias("arrival_time"),
-                (pl.col("departure_time") + pl.col("delta_time")).alias(
-                    "departure_time"
-                ),
-                (
-                    pl.when(pl.col("delta_time") != 0)
-                    .then(
-                        pl.concat_str(
-                            pl.col("trip_id"),
-                            pl.lit("_"),
-                            (pl.col("delta_time") / pl.col("headway_secs"))
-                            .ceil()
-                            .cast(int),
-                        )
-                    )
-                    .otherwise(pl.col("trip_id"))
-                ).alias("trip_id"),
-            )
-            .with_columns(
-                # Each shifted instance starts its own day_offset count from 0
-                # (it is a fresh trip departing at `delta_time` past the
-                # template's first stop); if adding `delta_time` pushed this
-                # stop's time past 24h, recover that as a day_offset increment
-                # exactly like `_normalize_times` does for ordinary trips.
-                pl.when(pl.col("delta_time") > 0)
-                .then(pl.col("departure_time") // SECS_PER_DAY)
-                .otherwise(pl.col("day_offset"))
-                .alias("day_offset")
-            )
-            .with_columns(
-                (pl.col("arrival_time") % SECS_PER_DAY).alias("arrival_time"),
-                (pl.col("departure_time") % SECS_PER_DAY).alias("departure_time"),
-            )
-            .with_columns((pl.col("day_offset") > 0).alias("next_day"))
-            .drop("delta_time", "headway_secs")
-        )
+        stop_times = _repeat_trips_by_delta(stop_times, delta_times)
 
         frequencies = (
             frequencies.join(

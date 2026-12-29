@@ -1,19 +1,6 @@
-"""Regression test for a real bug found downstream (transitLOS, 2026-08-12):
-on a real multi-file MBTA feed, `shape_dist_traveled` came back null for
-~61% of stop-time rows -- including trips with perfectly good `shapes.txt`
-geometry available -- which cascaded into `get_speed_at_stops` returning
-`null` for ~93% of stops city-wide (speed needs `shape_dist_traveled` to
-compute a distance-per-time rate).
+"""``shape_dist_traveled`` is never null when several shapes meet at one stop (speeds need it).
 
-Every existing shape-geometry test (`test_shapes_geometry.py`) builds a
-feed with exactly ONE trip on ONE shape -- there was no test with multiple
-routes/shapes converging on a shared stop, which is exactly the structural
-pattern (multiple branches, one trunk station) the real bug appeared on.
-This file adds that missing scenario and an explicit *coverage* assertion
-(not just "the one row I checked is correct", but "no row silently drops
-out"), so a regression that reintroduces null `shape_dist_traveled` for a
-subset of otherwise-valid trips gets caught even if single-trip tests still
-pass.
+Checks every row, with branches converging on a trunk station.
 """
 
 from __future__ import annotations
@@ -40,8 +27,7 @@ def _calendar():
 @pytest.fixture
 def multi_branch_shape_feed(tmp_path) -> Feed:
     """3 branches (own route + own real-geometry shape each) converging on
-    one shared trunk stop, several trips per branch -- structurally the
-    same shape (pun intended) as the real MBTA Green Line/Boylston bug:
+    one shared trunk stop, several trips per branch -- with
     multiple distinct `shape_id`s, multiple trips per shape, one stop in
     common across all of them.
     """
@@ -140,8 +126,7 @@ def test_speed_at_stops_not_null_for_multi_branch_trunk_stop(multi_branch_shape_
     df = result.collect() if hasattr(result, "collect") else result
     row = df.filter(df["stop_id"] == "TRUNK")
     assert row.height >= 1
-    # The concern here is nullness specifically (that's the real bug this
-    # file guards against -- shape_dist_traveled silently going null and
+    # The concern here is nullness specifically (shape_dist_traveled silently going null and
     # propagating into a null speed); some rows legitimately computing 0.0
     # is a separate, unrelated sampling-window edge effect this test isn't
     # about, so only non-null rows are required to be strictly positive.

@@ -1,37 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Downloader client for the Transitland REST API (transit.land).
+"""Client for the Transitland v2 REST API (https://www.transit.land/documentation/rest-api).
 
-Transitland (https://www.transit.land) is a global, crowd-sourced catalog
-of GTFS and GTFS Realtime feeds, documented at
-https://www.transit.land/documentation/rest-api. This module implements a
-client for the v2 REST API's `/feeds` endpoint, following the same
-`BaseGTFSDownloader` interface used by every other downloader in this
-package.
-
-Authentication uses an API key (obtained by signing up at transit.land),
-sent as the `apikey` query parameter on every request, as required by the
-API. It can be passed explicitly or read from the `TRANSITLAND_API_KEY`
-environment variable.
-
-`search_feeds` supports the subset of `/feeds` query parameters most
-relevant to locating GTFS static feeds:
-
-- `bbox` (derived from an AOI via `downloaders.utils.aoi.bbox_from_aoi`)
-- `lat`/`lon`/`radius` for a point-radius search
-- `country_code` (mapped to the API's `adm0_iso` filter)
-- `state` (mapped to `adm1_iso` or `adm1_name`)
-- `city` (mapped to `city_name`)
-- `search` for a free-text feed/operator name search
-- `spec`, fixed to `"gtfs"` so only GTFS static feeds are returned
-  (Transitland also catalogs GTFS Realtime and other specs)
-
-Since the API paginates results via a cursor (`meta.next`) rather than a
-plain offset, `search_feeds` follows that cursor automatically until
-`limit` feeds have been collected or the catalog is exhausted.
-
-Each feed's static GTFS download URL is read from
-`urls.static_current`, which Transitland documents as the feed's latest
-published GTFS static ZIP.
+Needs an API key (argument or ``TRANSITLAND_API_KEY``), sent as ``apikey``. ``search_feeds`` queries
+``/feeds`` with ``spec=gtfs``, filtered by area box, point radius, country (``adm0_iso``), state
+(``adm1_iso``/``adm1_name``), city or free text, and follows ``meta.next`` until ``limit``. The download URL
+is ``urls.static_current``, the latest static zip.
 """
 
 import logging
@@ -124,37 +97,26 @@ class TransitLandDownloader(BaseGTFSDownloader):
         limit: Optional[int] = 1000,
         spec: str = "gtfs",
     ) -> List[GTFSFeedMetadata]:
-        """Search Transitland's catalog for feeds matching filters.
+        """Search Transitland for feeds.
 
         Args:
-            aoi: Polygon, MultiPolygon, GeoDataFrame, or GeoSeries defining
-                a geographic area; converted to a bounding box (`bbox`
-                query parameter). Mutually exclusive with `lat`/`lon`.
-            lat: Latitude for a point-radius search. Requires `lon`.
-            lon: Longitude for a point-radius search. Requires `lat`.
-            radius: Search radius in meters around `(lat, lon)`.
-            country_code: ISO 3166-1 alpha-2 country code to filter by
-                (Transitland's `adm0_iso`).
-            state: State/province/subdivision name to filter by
-                (Transitland's `adm1_name`).
-            city: City name to filter by (Transitland's `city_name`).
-            search: Free-text search over feed and operator names.
-            operator_onestop_id: Restrict to feeds of a specific operator,
-                identified by its Transitland onestop id.
-            limit: Maximum number of feeds to return. Results are fetched
-                page by page (up to `MAX_PAGE_SIZE` per request) following
-                the API's cursor until this many feeds are collected or
-                the catalog is exhausted.
-            spec: GTFS specification to filter by. Defaults to `"gtfs"`
-                (static GTFS); Transitland also catalogs other specs such
-                as `"gtfs-rt"`.
+            aoi: Area, sent as a bounding box; not with ``lat``/``lon``.
+            lat: Latitude of a point search.
+            lon: Longitude of a point search.
+            radius: Radius in metres around the point.
+            country_code: ISO alpha-2 country code.
+            state: Subdivision name.
+            city: City name.
+            search: Free text over feed and operator names.
+            operator_onestop_id: Feeds of one operator.
+            limit: Maximum number of feeds.
+            spec: Feed spec, default ``"gtfs"``.
 
         Returns:
-            A list of `GTFSFeedMetadata`, one per matching feed with a
-            usable static GTFS download URL.
+            Feeds with a static GTFS download URL.
 
         Raises:
-            ValueError: If only one of `lat`/`lon` is given.
+            ValueError: If only one of ``lat``/``lon`` is given.
         """
         if (lat is None) != (lon is None):
             raise ValueError("Both 'lat' and 'lon' must be provided together.")
@@ -334,37 +296,21 @@ class TransitLandDownloader(BaseGTFSDownloader):
         overwrite: bool = False,
         aoi: Optional[AOIType] = None,
     ) -> Optional[str]:
-        """Download and stitch a feed's version history into one GTFS zip.
+        """Download a feed's past versions and stack them into one GTFS zip.
 
-        Mirrors `NAPDownloader.download_historic_stack`/
-        `MobilityDatabaseDownloader.download_historic_stack`, using
-        `find_feed_version_history`'s `earliest_calendar_date` as the
-        trim anchor -- already a real, Transitland-computed service start
-        date, unlike NAP's raw publication timestamp.
-
-        Note: downloading any feed_version other than the single most
-        recent one requires a paid (or free Hobbyist/Academic) Transitland
-        plan; see `_download_feed_version`.
+        Versions other than the latest need a Transitland plan with history access.
 
         Args:
-            output_path: Directory to assemble the stitched feed in.
-            feed_key: Feed lookup key: an integer id or onestop id.
-            start_date: Start of the date range to cover. Accepts
-                `"today"`, a `date`/`datetime`, or an ISO `"YYYY-MM-DD"`
-                string.
-            end_date: End of the date range to cover.
-            day_separation: Minimum number of days a version is assumed
-                to stay valid for, if service periods don't force it
-                shorter.
-            overwrite: If True, redo the feed even if its stitched output
-                zip already exists.
-            aoi: Optional AOI passed through to `historic_stack` to
-                restrict stops.
+            output_path: Folder to build the feed in.
+            feed_key: Integer id or onestop id.
+            start_date: First date (``"today"``, a date or a string).
+            end_date: Last date.
+            day_separation: Minimum days a version is taken to stay valid.
+            overwrite: Rebuild even if the output zip exists.
+            aoi: Area to restrict stops to.
 
         Returns:
-            Path to the written `{SOURCE_NAME}_{feed_key}_{start}_{end}.zip`,
-            or `None` if no feed versions were found covering the
-            requested range.
+            Path of the zip, or None if no version covers the range.
         """
         os.makedirs(output_path, exist_ok=True)
         start_date, end_date = normalize_date_range(start_date, end_date)

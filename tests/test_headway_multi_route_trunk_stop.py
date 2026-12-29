@@ -1,19 +1,7 @@
-"""Regression test for a real bug found downstream (transitLOS, 2026-08-12):
-`get_headway_at_stops(how="best")`, used as transitLOS's default, reported a
-49.68-minute headway for the MBTA Green Line at a shared trunk station
-served by 4 branches (B/C/D/E) whose real combined frequency is close to
-4-6 minutes -- because `how="best"` groups per `(stop, route, direction)`
-and keeps only the single most-frequent one, which can *never* reflect
-combined ridership-relevant frequency at a multi-route stop no matter how
-good the per-route data is.
+"""Headway at a stop shared by several routes.
 
-None of this package's existing headway tests exercise more than one route
-serving the same stop at the same time, so this class of bug had no test
-coverage at all -- every existing fixture is structurally a single-branch
-station. This file adds that missing scenario and locks in the fix
-transitLOS adopted (`how="add", mix_directions=False`): combine all routes'
-rates within a direction via harmonic sum, then keep whichever direction has
-the better combined headway.
+``how="best"`` keeps only the most frequent (route, direction), so it misses the combined frequency;
+``how="add", mix_directions=False`` sums the rates per direction and keeps the better one.
 """
 
 from __future__ import annotations
@@ -135,8 +123,7 @@ def test_add_mode_combines_branches_into_much_better_headway(trunk_station_feed)
         f"combined headway {headway:.2f} min is not much better than a single "
         "branch's own ~20 min -- how='add' should combine rates across "
         "routes at a shared stop, not silently degrade to single-route "
-        "behavior (this is the exact shape of the bug found in transitLOS "
-        "against the real MBTA Green Line, see module docstring)"
+        "behavior (see module docstring)"
     )
 
 

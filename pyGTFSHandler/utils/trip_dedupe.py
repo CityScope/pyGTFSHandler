@@ -140,6 +140,49 @@ class ServiceDays:
         return base_service_id(a) == base_service_id(b) and self.overlap(a, b)
 
 
+def _join_frequency_windows(entries: list[dict], info: dict, svc: dict, report: dict) -> dict:
+    """Join overlapping frequency windows of identical trips."""
+    # 1. overlapping frequency windows of one parent-station sequence -> one window
+    by_sig: Dict[str, List[dict]] = {}
+    for e in entries:
+        i = info.get(e["trip_id"])
+        if i is not None:
+            by_sig.setdefault(i["sig"], []).append(e)
+    for group in by_sig.values():
+        if len(group) < 2:
+            continue
+        parent = list(range(len(group)))
+
+        def find(x):
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        for a in range(len(group)):
+            for b in range(a + 1, len(group)):
+                ea, eb = group[a], group[b]
+                if ea["start_time"] < eb["end_time"] and eb["start_time"] < ea["end_time"] and svc.same_service(info[ea["trip_id"]]["service_id"], info[eb["trip_id"]]["service_id"]):
+                    parent[find(a)] = find(b)
+        comps: Dict[int, List[dict]] = {}
+        for k, e in enumerate(group):
+            comps.setdefault(find(k), []).append(e)
+        for members in comps.values():
+            if len(members) < 2:
+                continue
+            keep = min(members, key=lambda e: (e["trip_id"], e["start_time"]))
+            longest = max(members, key=lambda e: e["end_time"] - e["start_time"])
+            keep["start_time"] = min(e["start_time"] for e in members)
+            keep["end_time"] = max(e["end_time"] for e in members)
+            keep["headway_secs"] = longest["headway_secs"]
+            if "n_trips" in keep:
+                keep["n_trips"] = max(1, -(-(keep["end_time"] - keep["start_time"]) // keep["headway_secs"]))
+            for e in members:
+                if e is not keep:
+                    e["_alive"] = False
+            report["frequencies_joined"] += len(members) - 1
+
+
 def dedupe_trips(
     trips: pl.LazyFrame,
     stop_times: pl.LazyFrame,
@@ -182,45 +225,7 @@ def dedupe_trips(
     if freq is not None and freq.height:
         entries = [dict(r, _alive=True) for r in freq.iter_rows(named=True)]
 
-    # 1. overlapping frequency windows of one parent-station sequence -> one window
-    by_sig: Dict[str, List[dict]] = {}
-    for e in entries:
-        i = info.get(e["trip_id"])
-        if i is not None:
-            by_sig.setdefault(i["sig"], []).append(e)
-    for group in by_sig.values():
-        if len(group) < 2:
-            continue
-        parent = list(range(len(group)))
-
-        def find(x):
-            while parent[x] != x:
-                parent[x] = parent[parent[x]]
-                x = parent[x]
-            return x
-
-        for a in range(len(group)):
-            for b in range(a + 1, len(group)):
-                ea, eb = group[a], group[b]
-                if ea["start_time"] < eb["end_time"] and eb["start_time"] < ea["end_time"] and svc.same_service(info[ea["trip_id"]]["service_id"], info[eb["trip_id"]]["service_id"]):
-                    parent[find(a)] = find(b)
-        comps: Dict[int, List[dict]] = {}
-        for k, e in enumerate(group):
-            comps.setdefault(find(k), []).append(e)
-        for members in comps.values():
-            if len(members) < 2:
-                continue
-            keep = min(members, key=lambda e: (e["trip_id"], e["start_time"]))
-            longest = max(members, key=lambda e: e["end_time"] - e["start_time"])
-            keep["start_time"] = min(e["start_time"] for e in members)
-            keep["end_time"] = max(e["end_time"] for e in members)
-            keep["headway_secs"] = longest["headway_secs"]
-            if "n_trips" in keep:
-                keep["n_trips"] = max(1, -(-(keep["end_time"] - keep["start_time"]) // keep["headway_secs"]))
-            for e in members:
-                if e is not keep:
-                    e["_alive"] = False
-            report["frequencies_joined"] += len(members) - 1
+    _join_frequency_windows(entries, info, svc, report)
 
     # 2. scheduled trips covered by a frequency window of the same sequence
     freq_trips = {e["trip_id"] for e in entries}

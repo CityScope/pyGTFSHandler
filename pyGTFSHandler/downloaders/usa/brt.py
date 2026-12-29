@@ -1,33 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Marking Bus Rapid Transit routes in downloaded NTD GTFS feeds.
+"""Mark Bus Rapid Transit routes in downloaded NTD feeds.
 
-NTD lists "Bus Rapid Transit" as its own mode, but GTFS itself has no
-route_type value for BRT anywhere in its spec -- not in the basic 0-7
-enum, nor in the extended 100-1799 hierarchy (verified 2026-09-29 against
-Google's extended-route-types reference; the closest real code, 702
-"Express Bus Service", is a different concept and not used as a stand-in
-here). Agencies publish these routes as plain route_type=3 (Bus).
+GTFS has no BRT ``route_type`` (neither basic nor extended; 702 is express bus), so agencies publish
+``route_type=3``. For feeds NTD marks as BRT, the downloaded copy gets ``BRT_ROUTE_TYPE``, a value neither
+scheme uses:
 
-So when NTD flags a feed as BRT, this module overwrites the relevant
-routes' `route_type` in-place, in OUR downloaded copy only (never the
-source agency's own published feed), to `BRT_ROUTE_TYPE` -- a value chosen
-to collide with nothing real (unused by both the basic enum and the
-extended hierarchy, which starts at 100). Two cases:
-
-1. **BRT is the feed's only bus-family mode, and route_type is unique**:
-   if NTD lists no OTHER bus-family mode ("Bus", "Commuter Bus",
-   "Trolleybus") against this same feed URL, and every route in the feed
-   already shares the same route_type, no route-level knowledge is
-   needed -- the whole feed is BRT, so every row is overwritten.
-2. **BRT shares the feed with plain bus service, or route_type is mixed**:
-   many real agencies (e.g. LA Metro) run their BRT line(s) and their
-   ordinary bus routes out of the SAME feed at the SAME route_type=3 --
-   a uniform route_type alone does NOT mean "the whole feed is BRT" here,
-   so this case is never auto-overwritten wholesale. `KNOWN_BRT_ROUTES`
-   is a small, verified (not memory-guessed) seed table of specific
-   agencies' real route_short_name/route_id values for exactly this
-   case; anything not in that table is left alone and logged for a
-   manual, route-by-route look before the next run.
+1. BRT is the feed's only NTD bus mode and all routes share one ``route_type``: every route is changed.
+2. Otherwise (BRT and plain bus in one feed): only the routes listed in ``KNOWN_BRT_ROUTES``, checked
+   against the agencies' data, are changed; the rest are logged for manual review.
 """
 
 import logging
@@ -44,18 +24,9 @@ logger = logging.getLogger(__name__)
 #: unique-route_type overwrite) is unsafe.
 _OTHER_BUS_FAMILY_MODES = {"Bus", "Commuter Bus", "Trolleybus"}
 
-#: route_type marker written for Bus Rapid Transit in OUR downloaded feed
-#: copies. Per project owner's explicit decision (2026-09-29): reuses
-#: GTFS's real extended code 702 ("Express Bus Service"), the closest
-#: existing spec value to BRT, rather than a value with no meaning to any
-#: other GTFS-aware tool. Caveat carried over from that decision: 702's
-#: official spec meaning is Express Bus Service, a related but distinct
-#: concept (limited-stop bus service, with or without BRT infrastructure)
-#: -- so a route rewritten here to 702 is a deliberate repurposing, not a
-#: literal reading of the GTFS spec, and any downstream consumer of these
-#: files that assumes 702 means "express bus" rather than "our BRT" will
-#: be misled. Scoped to this project's own downloaded copies only, never
-#: the source agency's published feed.
+#: route_type written for BRT in the downloaded copies only. 702 is the GTFS
+#: extended code "Express Bus Service", the closest one other tools understand;
+#: consumers of these files must not read it literally as express bus.
 BRT_ROUTE_TYPE = 702
 
 #: Verified (not memory-guessed) route_short_name/route_id values for
@@ -67,18 +38,10 @@ BRT_ROUTE_TYPE = 702
 #: source (the feed itself, transit.land, or a citable secondary source
 #: quoting the feed) -- see `brt.py`'s module docstring.
 #:
-#: Seeded 2026-09-29 from a verified research pass (transit.land route
-#: pages / agency route materials, not memory alone), NTD ids
-#: cross-checked directly against a live NTD query (`ntd_id` field), which
-#: corrected two of the research pass's own ids:
-#: - GCRTA (Cleveland), NTD 50015: HealthLine, route_short_name "HL"
-#:   (https://www.transit.land/routes/r-dpmu-hl)
-#: - ABQ RIDE (Albuquerque), NTD 60019 (research pass had "6019" --
-#:   wrong; corrected against a live NTD query): ART Red Line,
-#:   route_short_name "766"
-#: - LA Metro, NTD 90154 (research pass flagged this id as unconfirmed --
-#:   now confirmed against a live NTD query): G Line ("901") and J Line
-#:   ("910"/"950")
+#: Sources (agency route pages, transit.land; NTD ids from the NTD `ntd_id` field):
+#: - GCRTA (Cleveland), NTD 50015: HealthLine "HL" (https://www.transit.land/routes/r-dpmu-hl)
+#: - ABQ RIDE (Albuquerque), NTD 60019: ART Red Line "766"
+#: - LA Metro, NTD 90154: G Line "901", J Line "910"/"950"
 #: Still unverified (real BRT lines, but no citable GTFS field value
 #: found via web search -- needs a direct feed pull, not search snippets):
 #: Pittsburgh PRT East/West Busway, Eugene LTD EmX, Kansas City RideKC
@@ -97,27 +60,15 @@ def _load_routes(routes_path: Path) -> pl.DataFrame:
 def resolve_and_apply_brt(
     gtfs_dir: Union[str, Path], ntd_id: str, feed_ntd_modes: Set[str]
 ) -> Dict[str, object]:
-    """Overwrite BRT routes' `route_type` in a downloaded feed, in place.
-
-    Only called for feeds whose NTD rows include the "Bus Rapid Transit"
-    mode (the caller is responsible for that check, since it needs the
-    NTD rows, not just the feed on disk).
+    """Set the ``route_type`` of BRT routes in an extracted feed, rewriting ``routes.txt``.
 
     Args:
-        gtfs_dir: Path to the extracted GTFS feed directory (its
-            `routes.txt` is rewritten in place if any route is matched).
-        ntd_id: The feed's NTD agency id, used to look up
-            `KNOWN_BRT_ROUTES` for the mixed-mode/mixed-route_type case.
-        feed_ntd_modes: Every NTD `mode_name` associated with this same
-            feed URL (not just "Bus Rapid Transit") -- used to detect
-            when BRT shares the feed with ordinary bus service, in which
-            case a uniform route_type does NOT mean "the whole feed is
-            BRT" (see module docstring, case 2).
+        gtfs_dir: Feed folder.
+        ntd_id: NTD agency id, used to look up known BRT routes.
+        feed_ntd_modes: All NTD mode names sharing this feed.
 
     Returns:
-        A dict with `"overwritten"` (int, rows changed) and `"matched_by"`
-        (`"unique_route_type"`, `"known_routes"`, or `"none"` if nothing
-        could be resolved and this feed needs manual review).
+        ``{"overwritten": rows changed, "matched_by": "unique_route_type" | "known_routes" | "none"}``.
     """
     routes_path = Path(gtfs_dir) / "routes.txt"
     if not routes_path.is_file():

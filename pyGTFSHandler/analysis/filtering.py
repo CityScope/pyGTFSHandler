@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """Feed date/time/route-type filtering methods.
 
-Split out of feed.py (which had grown past ~2700 lines) to keep individual
-files within a readable size, per the refactor plan's file-size discipline.
 These methods are mixed into `Feed` via multiple inheritance in `feed.py`
 (`class Feed(FeedFilteringMixin, FeedAnalysisMixin)`), so `self` here is
 always a fully-constructed `Feed` instance with `self.lf`, `self.calendar`,
@@ -18,6 +16,7 @@ import pandas as pd
 import warnings
 import numpy as np
 
+from ..errors import NoServiceError
 from ..utils import time_parsing
 from ..utils import date_parsing
 from ..utils import gtfs_checker
@@ -36,7 +35,7 @@ class FeedFilteringMixin:
         "nominal date = real date - day_offset" candidates to check: a stop
         with `day_offset=2` on real date D was scheduled under a service
         whose nominal `service_date` is D-2 days, so date filtering must look
-        that far back, not just one day as the old `"_night"` scheme assumed.
+        that far back.
         """
         value = data.select(pl.col("day_offset").max()).collect().item()
         return int(value) if value is not None else 0
@@ -48,31 +47,18 @@ class FeedFilteringMixin:
         end_date: datetime | date | None = None,
         date_type: str | list[str] | None = None,
     ) -> pl.LazyFrame:
-        """
-        Filters a LazyFrame to stop_times whose *real* date (`service_date +
-        day_offset`) falls within `[start_date, end_date]`.
+        """Keep stop times whose real date (service date + ``day_offset``) is in the range.
 
-        For each possible `day_offset` value present in `data`, this looks up
-        which services are active on the correspondingly shifted nominal date
-        range (`start_date - day_offset`, `end_date - day_offset`), then
-        reclassifies weekday/weekend/holiday `date_type` filters against the
-        *real* date (`nominal_date + day_offset`) rather than the nominal
-        date -- so a Saturday-run trip whose `25:xx` stop actually happens on
-        Sunday is correctly treated as a Sunday stop for `date_type="weekend"`
-        purposes, even though its `service_id` is only active on Saturdays.
+        ``date_type`` is judged on the real date, not the service date.
 
         Args:
-            data (pl.LazyFrame): The LazyFrame to be filtered. Must contain
-                `service_id` and `day_offset` columns.
-            start_date (datetime | date | None): Start of the real-date range
-                (inclusive). Defaults to the feed's earliest known date.
-            end_date (datetime | date | None): End of the real-date range
-                (inclusive). Defaults to the feed's latest known date.
-            date_type (str | list[str] | None): Weekday/weekend/holiday
-                filter(s), evaluated against the real date.
+            data: Frame with ``service_id`` and ``day_offset``.
+            start_date: First real date; None = first date of the calendar.
+            end_date: Last real date; None = last date of the calendar.
+            date_type: Weekday / weekend / holiday filter(s).
 
         Returns:
-            pl.LazyFrame: The filtered LazyFrame.
+            The filtered frame.
         """
         if start_date is None:
             start_date = self.calendar.min_date
@@ -118,7 +104,7 @@ class FeedFilteringMixin:
             )
             matched_service_id_frames.append(
                 data.filter(pl.col("day_offset") == offset).join(
-                    offset_service_ids.lazy(), on="service_id", how="semi"
+                    offset_service_ids.lazy(), on="service_id", how="semi", maintain_order="left"
                 )
             )
 
@@ -132,27 +118,17 @@ class FeedFilteringMixin:
         data: pl.LazyFrame,
         date: datetime | date,
     ) -> pl.LazyFrame:
-        """
-        Filters a LazyFrame to stop_times whose *real* date (`service_date +
-        day_offset`) equals `date`.
-
-        A stop with `day_offset=k` is included if its service is active on
-        `date - k days` (its nominal `service_date`), checked independently
-        for every `day_offset` value present in `data` -- this is what
-        correctly surfaces, e.g., a `25:10:00` stop as part of "services on
-        the next calendar day", which the old single-bit `next_day`/`"_night"`
-        scheme could not do beyond one day of offset.
+        """Keep stop times whose real date (service date + ``day_offset``) is ``date``.
 
         Args:
-            data (pl.LazyFrame): The LazyFrame to be filtered. Must contain
-                `service_id` and `day_offset` columns.
-            date (datetime | date): The desired real date.
+            data: Frame with ``service_id`` and ``day_offset``.
+            date: The real date.
 
         Returns:
-            pl.LazyFrame: The filtered LazyFrame.
+            The filtered frame.
 
         Raises:
-            Exception: If no services are active on `date` for any offset.
+            NoServiceError: If no service runs on ``date`` for any offset.
         """
         if isinstance(date, datetime):
             date = date.date()
@@ -168,12 +144,12 @@ class FeedFilteringMixin:
             service_ids_df = pl.LazyFrame({"service_id": service_ids})
             matched_frames.append(
                 data.filter(pl.col("day_offset") == offset).join(
-                    service_ids_df, on="service_id", how="semi"
+                    service_ids_df, on="service_id", how="semi", maintain_order="left"
                 )
             )
 
         if not matched_frames:
-            raise Exception(f"No services in date {date}")
+            raise NoServiceError(f"No services in date {date}")
 
         return pl.concat(matched_frames)
 
@@ -295,7 +271,7 @@ class FeedFilteringMixin:
             route_types = [gtfs_checker.normalize_route_type(route_types)]
 
         route_types_df = pl.DataFrame({"route_type": route_types})
-        data = data.join(route_types_df.lazy(), on="route_type", how="semi")
+        data = data.join(route_types_df.lazy(), on="route_type", how="semi", maintain_order="left")
         return data
     
     def _filter(
@@ -427,34 +403,22 @@ class FeedFilteringMixin:
             in_aoi:bool = False,
             delete_last_stop:bool = False
         ) -> pl.LazyFrame:
-        """Filters the integrated feed LazyFrame (`self.lf`) by date/time/route/AOI.
-
-        Central helper used by most `Feed` analysis methods
-        (`get_headway_at_stops`, `get_headway_at_edges`, etc.) to narrow
-        `self.lf` down to a single service window before aggregating.
+        """Filter ``self.lf`` by date, time, route type and area.
 
         Args:
-            start_date: Inclusive start of a date range filter. Ignored if
-                `date` is given.
-            end_date: Inclusive end of a date range filter. Ignored if
-                `date` is given.
-            date: A single service date; takes precedence over
-                `start_date`/`end_date` when given.
-            date_type: Optional weekday/weekend/holiday classification
-                filter (see `Calendar.filter_by_date_type`).
-            start_time: Start of the daily time window.
-            end_time: End of the daily time window.
-            route_types: Optional route type filter.
-            frequencies: If `True` (default), `frequencies.txt`-defined
-                trips are left as unexpanded templates. If `False`, they are
-                expanded into concrete, individually addressable departures
-                (via `_frequencies_to_stop_times`) before filtering.
-            in_aoi: If `True`, restrict to stops flagged `isin_aoi`.
-            delete_last_stop: If `True`, drop each trip's final stop (useful
-                when computing edge-based, not stop-based, metrics).
+            start_date: Range start; ignored with ``date``.
+            end_date: Range end; ignored with ``date``.
+            date: One service date.
+            date_type: Weekday / weekend / holiday filter.
+            start_time: Daily window start.
+            end_time: Daily window end.
+            route_types: Route type filter.
+            frequencies: True keeps ``frequencies.txt`` trips as templates; False expands them to departures.
+            in_aoi: Keep only stops inside the area of interest.
+            delete_last_stop: Drop each trip's last stop.
 
         Returns:
-            pl.LazyFrame: The filtered LazyFrame.
+            The filtered frame.
         """
         lf = self.lf
         return self._filter(

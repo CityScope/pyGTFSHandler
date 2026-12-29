@@ -17,7 +17,7 @@ docs/build/
 # Python egg files
 *.egg-info/
 dist/
-build/
+/build/
 .pytest_cache/
 
 # Ignore everything in examples/
@@ -135,19 +135,5 @@ api_keys.json
 .claude/
 CLAUDE.local.md
 
-# --- auto-added: caches / build artifacts ---
-__pycache__/
-*.py[cod]
-.ipynb_checkpoints/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.cache/
-*cache/
-.venv/
-venv/
-*.egg-info/
-build/
-dist/
-.DS_Store
-Thumbs.db
+# feeds unzipped next to their zips by the reader
+/tests/sevilla_data/*/

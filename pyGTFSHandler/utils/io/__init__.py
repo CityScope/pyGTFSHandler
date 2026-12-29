@@ -1,31 +1,12 @@
-"""File-system-level GTFS IO: locating files inside a folder/zip, unzipping,
-lazily scanning CSVs into polars, and the slower row-tolerant CSV parser
-used when `check_files=True`.
+"""Find, unzip and read GTFS files.
 
-Why this module exists and how it's organized:
------------------------------------------------
-- **Discovery/unzipping** (`search_file`, `unzip`, `preprocess_gtfs`,
-  `MANDATORY_FILES`/`PREFERENTIAL_FILES`/`FILE_PAIRS`): finds a named GTFS
-  file inside a folder (case-sensitive match first, falling back to a
-  case-insensitive one), transparently unzips a `.zip` feed (handling both
-  "files at the archive root" and "files nested one level under a single
-  subfolder" layouts), and confirms a feed's mandatory files (or an
-  acceptable alternative, e.g. `calendar.txt` *or* `calendar_dates.txt`) are
-  present before anything is parsed.
-- **Fast path** (`read_csv_lazy`/`read_csv_list`, in this same module):
-  the common case (`check_files=False`, used once a feed's structure is
-  already known-good) -- straight to `pl.scan_csv`, no per-row Python
-  parsing.
-- **Tolerant path** (`validate_and_load_csv`, `try_parse_line`,
-  `detect_csv_format`): a slower, Python-level per-row parser used only when
-  `check_files=True`, which tolerates ragged/malformed rows (wrong column
-  count, garbage values in a typed column) by dropping just the offending
-  row (with a warning) rather than failing the whole file, and can write a
-  sibling `_errors.txt` alongside the source file with the excluded rows for
-  inspection. It delegates per-value parsing rules (dates, times, route
-  types, id-string normalization) to `gtfs_checker.py`, which has no
-  awareness of files/paths at all -- keeping "how do I read a file" and
-  "what does a valid value look like" as two separate concerns."""
+- ``search_file`` (case-sensitive, then insensitive), ``unzip`` (files at the root or in one subfolder),
+  ``preprocess_gtfs`` (mandatory files or alternatives present).
+- ``read_csv_lazy``, ``read_csv_list``: ``pl.scan_csv``, for ``check_files=False``.
+- ``validate_and_load_csv``, ``try_parse_line``, ``detect_csv_format``: row-by-row parser for
+  ``check_files=True``; bad rows are dropped with a warning and can be written to ``_errors.txt``.
+  Value rules come from ``gtfs_checker``.
+"""
 import os
 import csv
 import re

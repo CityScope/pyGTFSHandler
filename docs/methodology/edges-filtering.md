@@ -1,7 +1,7 @@
 # Edge & Filtering Logic
 
-This page covers two mixins on `Feed`: [`FeedFilteringMixin`](../api/analysis/filtering.md)
-(date/time/route-type/AOI filtering) and [`FeedEdgeAnalysisMixin`](../api/analysis/edges.md)
+This page covers two mixins on `Feed`: [`FeedFilteringMixin`](../api/pyGTFSHandler/analysis/filtering.md)
+(date/time/route-type/AOI filtering) and [`FeedEdgeAnalysisMixin`](../api/pyGTFSHandler/analysis/edges.md)
 (stop-to-stop "edge" headway and speed).
 
 ## Date filtering: `day_offset` and nominal vs. real dates
@@ -85,8 +85,10 @@ $$
 associated `route_ids`/`shape_direction`/endpoint columns from that row via
 `sort_by("headway", ...).first()`/`.last()`.
 
-Edges with fewer than `min_trips` trips are dropped from the result, since a
-headway computed from 0–1 observed departures is not meaningful.
+`get_headway_at_edges` takes `how="all"` (default, no combining across the
+`by` groups; `"mean"` is the same), `"best"` or `"add"`. Edges with fewer than
+`min_trips` trips are dropped from the result, since a headway computed from
+0–1 observed departures is not meaningful.
 
 ## Speed per edge
 
@@ -118,3 +120,7 @@ speeds would. `how="max"`/`"min"` instead pick the fastest/slowest single
 observed trip on that edge (with `+inf`/`-inf` sentinels used during sorting
 so `null` speeds — e.g. zero time_weight — sort last, then converted back to
 `null` afterward).
+
+`get_speed_at_edges` takes `how="mean"`, `"max"`, `"min"` or `"all"` (one row
+per trip). `min_trips` is off by default; when given, only rows with more
+trips than that are kept.

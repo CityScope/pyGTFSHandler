@@ -1,4 +1,5 @@
 """Reading GTFS csv files robustly."""
+import functools
 import os
 import csv
 import re
@@ -57,6 +58,114 @@ def detect_csv_format(sample_text: str, max_lines: int = 1) -> Dict[str, Any]:
 # TRY PARSE SINGLE LINE
 # ------------------------------
 
+def _parse_columns(schema: dict | None, header: list | None, parsed: list | None, error: str, fix: str, mandatory_columns: list) -> tuple[list | None, str, str, bool]:
+    """Parse each value to its schema type and report changes."""
+    if schema is not None and header is not None and parsed is not None:
+        if len(header) != len(parsed):
+            error += f"Len of parsed row {parsed} mismatch with len of header {header}. parsed: {parsed} header: {header}. "
+            fix += "Excluded "
+            return None, error, fix, True
+
+        for col_idx, col_name in enumerate(header):
+            if col_name not in schema:
+                continue
+
+            dtype = schema[col_name]
+
+            val = parsed[col_idx]
+            if val is not None:
+                val = str(val).strip()
+
+            original = val
+            parsed_val = gtfs_checker.normalize_string(val,strict=False)
+
+            # Skip empty values
+            if val is None or val == '': 
+                if col_name in mandatory_columns:
+                    val = None 
+                    original = None
+                    if isinstance(dtype, str):
+                        if "None" not in dtype:
+                            error += f"None value in mandatory column {col_name} "
+                            fix += "Excluded "
+                            return None, error, fix, True
+                else:
+                    parsed[col_idx] = None
+                    if isinstance(dtype, str):
+                        if "None" not in dtype:
+                            error += f"None value in column {col_name} "
+                            fix += "Using default value. "
+
+                    continue
+
+            try:
+                if dtype == "date":
+                    parsed_val = gtfs_checker.parse_date(parsed_val)
+                elif dtype == "time":
+                    parsed_val = gtfs_checker.parse_time(parsed_val)
+                elif dtype == "time|None":
+                    if parsed_val is None:
+                        parsed_val = None 
+                    else:
+                        parsed_val = gtfs_checker.parse_time(parsed_val)
+                elif dtype == "int|bool":
+                    if parsed_val in ("true", "1"):
+                        parsed_val = 1
+                    elif parsed_val in ("false", "0"):
+                        parsed_val = 0
+                    else:
+                        parsed_val = int(float(parsed_val))
+                elif dtype == int:
+                    parsed_val = int(float(parsed_val))
+                elif dtype == float:
+                    parsed_val = float(parsed_val)
+                elif dtype == "route_type":
+                    parsed_val = gtfs_checker.normalize_route_type(parsed_val)
+                elif dtype == "exception_type":
+                    if parsed_val == "added":
+                        parsed_val = 1 
+                    elif parsed_val == "removed":
+                        parsed_val = 2 
+
+                    parsed_val = int(float(parsed_val))
+                    if parsed_val != 1 and parsed_val != 2:
+                        parsed_val = None 
+                        original = None
+                        error += f"{parsed_val} not valid for {col_name}. Only [1,2] are valid. "
+                        fix += f"Set {col_name} to None. "
+                else:
+                    parsed_val = parsed_val
+            except Exception as e:
+                error += f"Parse failed for column '{col_name}' value '{original}': {e} "
+                if col_name in mandatory_columns:
+                    fix += "Excluded "
+                    return None, error, fix, True
+                else:
+                    parsed_val = None 
+                    original = None
+                    fix += f"Replaced {original} with None "
+
+            # Track modifications
+            if str(parsed_val) != str(original):
+                error += f"Value in column '{col_name}' modified after parsing "
+                fix += f"{original} -> {parsed_val} "
+
+            # Apply modification directly to parsed list
+            if parsed_val is None:
+                parsed[col_idx] = None 
+            else:
+                parsed[col_idx] = str(parsed_val)
+
+
+    if error == "":
+        error = None 
+
+    if fix == "":
+        fix = None 
+
+    return parsed, error, fix, False
+
+
 def try_parse_line(line: str, config: Dict[str, Any], expected_cols: int|None = None, header:list|None=None, schema:dict|None=None, mandatory_columns:list=[]) -> Tuple[List[str]|None, str|None, str|None, bool]:
     """Parse one CSV line, repairing the usual errors (stray quotes, missing or extra columns) and saying what was done.
 
@@ -99,114 +208,41 @@ def try_parse_line(line: str, config: Dict[str, Any], expected_cols: int|None = 
             fix += "Excluded "
             return None, error, fix, True
     
-    if schema is not None and header is not None and parsed is not None:
-        if len(header) != len(parsed):
-            error += f"Len of parsed row {parsed} mismatch with len of header {header}. parsed: {parsed} header: {header}. "
-            fix += "Excluded "
-            return None, error, fix, True
-        
-        for col_idx, col_name in enumerate(header):
-            if col_name not in schema:
-                continue
-
-            dtype = schema[col_name]
-
-            val = parsed[col_idx]
-            if val is not None:
-                val = str(val).strip()
-
-            original = val
-            parsed_val = gtfs_checker.normalize_string(val,strict=False)
-
-            # Skip empty values
-            if val is None or val == '': 
-                if col_name in mandatory_columns:
-                    val = None 
-                    original = None
-                    if isinstance(dtype, str):
-                        if "None" not in dtype:
-                            error += f"None value in mandatory column {col_name} "
-                            fix += "Excluded "
-                            return None, error, fix, True
-                else:
-                    parsed[col_idx] = None
-                    if isinstance(dtype, str):
-                        if "None" not in dtype:
-                            error += f"None value in column {col_name} "
-                            fix += "Using default value. "
-                            
-                    continue
-                
-            try:
-                if dtype == "date":
-                    parsed_val = gtfs_checker.parse_date(parsed_val)
-                elif dtype == "time":
-                    parsed_val = gtfs_checker.parse_time(parsed_val)
-                elif dtype == "time|None":
-                    if parsed_val is None:
-                        parsed_val = None 
-                    else:
-                        parsed_val = gtfs_checker.parse_time(parsed_val)
-                elif dtype == "int|bool":
-                    if parsed_val in ("true", "1"):
-                        parsed_val = 1
-                    elif parsed_val in ("false", "0"):
-                        parsed_val = 0
-                    else:
-                        parsed_val = int(float(parsed_val))
-                elif dtype == int:
-                    parsed_val = int(float(parsed_val))
-                elif dtype == float:
-                    parsed_val = float(parsed_val)
-                elif dtype == "route_type":
-                    parsed_val = gtfs_checker.normalize_route_type(parsed_val)
-                elif dtype == "exception_type":
-                    if parsed_val == "added":
-                        parsed_val = 1 
-                    elif parsed_val == "removed":
-                        parsed_val = 2 
-        
-                    parsed_val = int(float(parsed_val))
-                    if parsed_val != 1 and parsed_val != 2:
-                        parsed_val = None 
-                        original = None
-                        error += f"{parsed_val} not valid for {col_name}. Only [1,2] are valid. "
-                        fix += f"Set {col_name} to None. "
-                else:
-                    parsed_val = parsed_val
-            except Exception as e:
-                error += f"Parse failed for column '{col_name}' value '{original}': {e} "
-                if col_name in mandatory_columns:
-                    fix += "Excluded "
-                    return None, error, fix, True
-                else:
-                    parsed_val = None 
-                    original = None
-                    fix += f"Replaced {original} with None "
-
-            # Track modifications
-            if str(parsed_val) != str(original):
-                error += f"Value in column '{col_name}' modified after parsing "
-                fix += f"{original} -> {parsed_val} "
-
-            # Apply modification directly to parsed list
-            if parsed_val is None:
-                parsed[col_idx] = None 
-            else:
-                parsed[col_idx] = str(parsed_val)
-
-
-    if error == "":
-        error = None 
-
-    if fix == "":
-        fix = None 
-
-    return parsed, error, fix, False
+    return _parse_columns(schema, header, parsed, error, fix, mandatory_columns)
 
 
 
-def validate_and_load_csv(path: str, header: bool = True, csv_text=None):
+def _parse_header(lines: list[str], config: Dict[str, Any], path: str, mandatory_cols: List[str]) -> tuple[list[str], list[str], int, str]:
+    """Parse and normalise the header; raise on missing mandatory columns."""
+    header_line = lines[0].strip()
+    lines = lines[1:]
+    orig_colum_names, error_msg, fix, error = try_parse_line(header_line, config)
+    if error or (orig_colum_names is None):
+        raise Exception(f"Error parsing header of file {path}: {error_msg} {fix}")
+    elif error_msg is not None:
+        warnings.warn(f"Warning parsing header of file {path}: {error_msg} {fix}")
+    else:
+        error_msg = ""
+
+    colum_names = []
+    for i in orig_colum_names:
+        new_col = gtfs_checker.normalize_string(i)
+        if new_col != i:
+            error_msg += f"Column name {i} changed to {new_col}"
+
+        colum_names.append(new_col)
+
+    if mandatory_cols is not None:
+        for i in mandatory_cols:
+            if i not in colum_names:
+                raise Exception(f"Column {i} not in file {path}")
+
+    expected_cols = len(colum_names)
+    header_error = error_msg 
+    return lines, colum_names, expected_cols, header_error
+
+
+def validate_and_load_csv(path: str, header: bool = True, csv_text: str | None = None) -> tuple[pl.DataFrame, pl.DataFrame] | None:
     # Get schema info
     """Read a GTFS text file line by line, repairing or dropping bad lines, and report what was changed.
 
@@ -241,33 +277,10 @@ def validate_and_load_csv(path: str, header: bool = True, csv_text=None):
 
     expected_cols = None
     colum_names = None
+    header_error = ""
 
     if header:
-        header_line = lines[0].strip()
-        lines = lines[1:]
-        orig_colum_names, error_msg, fix, error = try_parse_line(header_line, config)
-        if error or (orig_colum_names is None):
-            raise Exception(f"Error parsing header of file {path}: {error_msg} {fix}")
-        elif error_msg is not None:
-            warnings.warn(f"Warning parsing header of file {path}: {error_msg} {fix}")
-        else:
-            error_msg = ""
-
-        colum_names = []
-        for i in orig_colum_names:
-            new_col = gtfs_checker.normalize_string(i)
-            if new_col != i:
-                error_msg += f"Column name {i} changed to {new_col}"
-            
-            colum_names.append(new_col)
-
-        if mandatory_cols is not None:
-            for i in mandatory_cols:
-                if i not in colum_names:
-                    raise Exception(f"Column {i} not in file {path}")
-            
-        expected_cols = len(colum_names)
-        header_error = error_msg 
+        lines, colum_names, expected_cols, header_error = _parse_header(lines, config, path, mandatory_cols)
 
     # Build initial Polars DataFrame with line content
     lines_df = pl.DataFrame({
@@ -310,7 +323,7 @@ def validate_and_load_csv(path: str, header: bool = True, csv_text=None):
     errors_df = lines_df.select(['line_number','error','fix','excluded']).drop_nulls("error")
 
     if len(errors_df.filter("excluded")) > 0:
-        warnings.warn(f"{len(errors_df.filter("excluded"))} rows of file {path} have failed while parsing.")
+        warnings.warn(f"{len(errors_df.filter('excluded'))} rows of file {path} have failed while parsing.")
 
     if header_error != "":
         errors_df = pl.concat([
@@ -328,27 +341,24 @@ def validate_and_load_csv(path: str, header: bool = True, csv_text=None):
 # ------------------------------
 
 def _has_balanced_quotes(path: str, quote_char: str = '"', chunk_size: int = 1 << 20) -> bool:
-    """Cheaply checks whether `path` contains an even number of `quote_char`
-    bytes, without loading the whole file into memory at once.
+    """:func:`_count_quotes` of the file as it is now, remembered: a national ``stop_times.txt`` of gigabytes is read many times in a run."""
+    st = os.stat(path)
+    return _count_quotes(str(path), st.st_size, st.st_mtime_ns, quote_char, chunk_size)
 
-    In valid RFC4180-ish CSV, every quote character appears as part of a
-    matched open/close pair around a quoted field (doubled internal quotes
-    used to escape a literal quote inside a quoted field also come in
-    pairs), so a well-formed file's quote count is always even. Real-world
-    government GTFS feeds sometimes embed a single, unescaped literal quote
-    character inside an *unquoted* field (e.g. Hebrew text using `"` as a
-    gershayim/abbreviation mark, as seen in a Beersheba `trips.txt`
-    `trip_headsign` like `שכונה י"א`) -- polars' CSV parser treats any `"`
-    as starting a quoted region regardless of position, so that single
-    stray quote makes it swallow subsequent newlines as part of a
-    (nonexistent) multi-line quoted field, corrupting row boundaries for
-    the rest of the file (`CSV malformed: expected N rows, actual M rows`).
 
-    An odd count is a certain sign the file isn't validly quoted (so quote
-    handling should be disabled for it); an even count doesn't guarantee
-    validity, but keeps normal RFC4180-quoted files fully readable with the
-    default reader. Only reads raw bytes in fixed-size chunks, so cost is a
-    single linear pass, not proportional to loading the parsed CSV.
+@functools.lru_cache(maxsize=4096)
+def _count_quotes(path: str, size: int, mtime_ns: int, quote_char: str, chunk_size: int) -> bool:
+    """Whether a file has an even number of ``quote_char``, read in chunks; odd means invalid quoting.
+
+    Args:
+        path: CSV file.
+        size: File size (cache key).
+        mtime_ns: Modification time (cache key).
+        quote_char: Quote character.
+        chunk_size: Bytes per read.
+
+    Returns:
+        True if even.
     """
     needle = quote_char.encode("utf-8")
     # A quote that is NOT next to a delimiter / line end / another quote is a literal quote inside an unquoted field (such as Hebrew
@@ -377,6 +387,40 @@ def _has_balanced_quotes(path: str, quote_char: str = '"', chunk_size: int = 1 <
     except OSError:
         return True
     return count % 2 == 0
+
+
+def _cast_to_schema(schema_overrides: Optional[Dict[str, pl.DataType]], lf: pl.LazyFrame) -> pl.LazyFrame:
+    """Cast columns to the polars type of their schema entry."""
+    if schema_overrides:
+        for col, dtype in schema_overrides.items():
+            if dtype == "int|bool":
+                dtype = int 
+            elif dtype == "time|None":
+                dtype = str 
+            elif dtype == "time":
+                dtype = str 
+            elif dtype == "date":
+                dtype = int 
+            elif dtype == "date|None":
+                dtype = int 
+            elif dtype == "seconds":
+                dtype = int 
+            elif dtype == "exception_type":
+                dtype = int
+            elif dtype == "route_type":
+                # Kept as a string here (not cast straight to int): GTFS also
+                # permits named route_type values ("bus", "tram", "cable
+                # car", ...), which `Routes.__read_routes` resolves via
+                # `gtfs_checker.normalize_route_type` before casting to int
+                # itself. Casting to int here would silently null out every
+                # named value before that logic ever saw it.
+                dtype = str
+            elif isinstance(dtype,str):
+                dtype = str
+
+            if col in lf.collect_schema().names():
+                lf = lf.with_columns(pl.col(col).cast(dtype, strict=False))
+    return lf
 
 
 def read_csv_lazy(
@@ -434,19 +478,14 @@ def read_csv_lazy(
     # empty string (`""`) rather than a bare/omitted field -- polars reads
     # that as the empty string `""`, NOT null, so any downstream
     # `.is_null()`/`.fill_null()` logic (e.g. `Feed`'s `parent_station`
-    # null -> stop_id fallback, or `transitlos.stops`'s equivalent) silently
+    # null -> stop_id fallback, or `transitlos.transit.stops`'s equivalent) silently
     # fails to catch it. That collapses EVERY stop lacking a real
     # `parent_station` across the WHOLE feed into one shared `""` group
     # (instead of falling back to each stop's own `stop_id`), which then
     # pools every route in the entire system into that fake shared
-    # station's headway/speed/route-list aggregation -- root cause of a
-    # live bug report (Concepcion, Chile: the "Concepcion" stop's popup
-    # showed a nonsensical bus-level headway and "mode: bus" pooled from
-    # the whole feed, not just routes actually serving that stop). Per the
-    # GTFS spec an empty field means "no value provided" regardless of
-    # whether it happened to be quoted, so normalizing every blank Utf8
-    # value to a real null immediately after read is correct for every GTFS
-    # table, not just `stops.parent_station`.
+    # station's headway/speed/route-list aggregation.
+    # Per the GTFS spec an empty field means "no value", quoted or not, so blank
+    # strings become null in every table.
     lf = lf.with_columns(
         [
             pl.when(pl.col(c) == "").then(None).otherwise(pl.col(c)).alias(c)
@@ -458,47 +497,12 @@ def read_csv_lazy(
     if check_files:
         lf = gtfs_checker.normalize_df(lf)
 
-    if schema_overrides:
-        for col, dtype in schema_overrides.items():
-            if dtype == "int|bool":
-                dtype = int 
-            elif dtype == "time|None":
-                dtype = str 
-            elif dtype == "time":
-                dtype = str 
-            elif dtype == "date":
-                dtype = int 
-            elif dtype == "date|None":
-                dtype = int 
-            elif dtype == "seconds":
-                dtype = int 
-            elif dtype == "exception_type":
-                dtype = int
-            elif dtype == "route_type":
-                # Kept as a string here (not cast straight to int): GTFS also
-                # permits named route_type values ("bus", "tram", "cable
-                # car", ...), which `Routes.__read_routes` resolves via
-                # `gtfs_checker.normalize_route_type` before casting to int
-                # itself. Casting to int here would silently null out every
-                # named value before that logic ever saw it.
-                dtype = str
-            elif isinstance(dtype,str):
-                dtype = str
-
-            if col in lf.collect_schema().names():
-                lf = lf.with_columns(pl.col(col).cast(dtype, strict=False))
+    lf = _cast_to_schema(schema_overrides, lf)
 
     gtfs_name = os.path.basename(os.path.dirname(path))
     lf = lf.with_columns(pl.lit(gtfs_name).alias("gtfs_name"), pl.lit(file_id).alias("file_id"))
 
-    # Note: the `_file_<n>` disambiguation suffix used to be applied here,
-    # unconditionally, to every id column of every file -- even when only a
-    # single GTFS directory was being loaded (so no collision could ever
-    # happen) and even for ids that don't collide across files. That made
-    # every id returned by the library carry a suffix in the common case.
-    # The suffix is now applied by `read_csv_list`, once all files have been
-    # concatenated, and only to the specific id values that actually
-    # collide across `file_id`s -- see `read_csv_list` for details.
+    # The `_file_<n>` suffix is added by `read_csv_list`, only to colliding ids.
     columns = lf.collect_schema().names()
     for col in id_cols:
         if col in columns:
@@ -530,12 +534,9 @@ def read_csv_list(
             collide across directories (looked up per-column, with
             `parent_station` sharing `stop_id`'s entry); columns/values with
             no registry entry are left exactly as authored. When omitted
-            (`None`), falls back to the old conservative behavior below
-            (suffix every id whenever more than one file was read, or
-            `min_file_id > 0`) -- callers that can't/don't compute a
-            registry (e.g. `Stops.reload_stops_lf`, called after the
-            registry-driven initial load already fixed each id's fate) keep
-            getting a safe, if coarser, answer.
+            (`None`), every id is suffixed when more than one file is read or
+            `min_file_id > 0` (for callers without a registry, such as
+            `Stops.reload_stops_lf`).
     """
     if search_files:
         path_list = [search_file(os.path.dirname(p), os.path.basename(p)) or p for p in path_list]

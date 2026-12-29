@@ -6,7 +6,7 @@ network as a set of comma-separated `.txt` files inside a single folder or
 and columns from the [GTFS spec](https://gtfs.org/schedule/reference/)
 (general background, written from memory rather than fetched), and notes
 which of those pyGTFSHandler actually reads or relies on (grepped from
-`pyGTFSHandler/utils/gtfs_checker.py`, `pyGTFSHandler/feed.py`, and
+`pyGTFSHandler/utils/gtfs_checker.py`, `pyGTFSHandler/feed/`, and
 `pyGTFSHandler/models/*.py`).
 
 !!! note "Reading this page"
@@ -164,7 +164,7 @@ One row per scheduled trip along a route.
 | `wheelchair_accessible` | Wheelchair accessibility of the vehicle |
 | `bikes_allowed` | Bicycle accommodation |
 
-**Used by pyGTFSHandler**: `route_id`, `service_id`, `trip_id` **(used, mandatory)**. `direction_id` **(used)** is carried through to `Feed.lf` and used as a fallback/comparison in the direction-analysis notebooks and `get_headway_at_stops(by="route_id")`, though pyGTFSHandler's own `Shapes.assign_direction_ids` derives a geometry-based `direction_id` independently since raw GTFS `direction_id` is frequently null or inconsistent across feeds (see [Direction & Headway](methodology/direction-headway.md)). `shape_id` **(used)** links a trip to its real polyline in `shapes.txt`; `trip_headsign` is read for map/timetable display.
+**Used by pyGTFSHandler**: `route_id`, `service_id`, `trip_id` **(used, mandatory)**. `direction_id` is replaced by the direction of the trip's [stop pattern](theory/stop-patterns.md#direction). `shape_id` **(used)** links a trip to its real polyline in `shapes.txt`; `trip_headsign` is read for map/timetable display.
 
 ---
 

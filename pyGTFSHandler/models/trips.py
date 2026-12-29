@@ -51,7 +51,7 @@ class Trips:
         route_ids: Optional[List[str] | pl.LazyFrame | pl.DataFrame] = None,
         check_files:bool=False,
         min_file_id: int=0,
-        collision_registry=None,
+        collision_registry: dict | None = None,
     ) -> None:
         """
         Initializes the Trips class by reading and filtering the trips data.

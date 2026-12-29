@@ -1,7 +1,5 @@
 """Per-stop service-intensity/headway/speed analysis methods.
 
-Split out of feed.py (which had grown past ~2700 lines) to keep individual
-files within a readable size, per the refactor plan's file-size discipline.
 These methods are mixed into `Feed` via multiple inheritance in `feed.py`
 (`class Feed(FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAnalysisMixin)`),
 so `self` here is always a fully-constructed `Feed` instance with `self.lf`,

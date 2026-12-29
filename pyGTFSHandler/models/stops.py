@@ -1,38 +1,19 @@
 # -*- coding: utf-8 -*-
-"""GTFS stops.txt handling: loading, AOI filtering, and proximity clustering.
+"""stops.txt: loading, area filtering and proximity clustering.
 
-Why this module exists and how it's organized:
------------------------------------------------
-- **Loading** (`_read_stops`): reads `stops.txt`, validates `stop_lat`/
-  `stop_lon` (drops null/non-finite/out-of-range coordinates and warns),
-  fills a missing `parent_station` with the stop's own id so every stop
-  always has one, and rejects a `stop_id` duplicated *within a single
-  source file* (a genuine data error) while leaving the same id reused
-  *across* different loaded feeds untouched (that's a multi-feed id-
-  collision concern, namespaced by `io.read_csv_list`'s `_file_<n>`
-  suffixing -- applied only when more than one GTFS directory is actually
-  loaded, so a single feed's ids come back unsuffixed -- not a
-  `stops.txt`-internal one).
-- **AOI filtering** (`filter_by_aoi`): a cheap polars bounding-box
-  pre-filter, followed by a precise `geopandas`/`shapely` intersection --
-  the one place in this file geopandas does real geometric work, since
-  arbitrary-polygon containment isn't a reasonable thing to reimplement in
-  polars.
-- **Clustering** (`group_stops`/`_cluster_by_distance`): groups stops within
-  `distance` meters of one another (transitively -- a chain of stops each
-  close to the next all land in one cluster even if the two ends are far
-  apart) into a shared `parent_station`. This is done entirely in polars +
-  `scipy`: bucket stops into a lon/lat grid sized to `distance`
-  (`geo_polars.grid_cell_columns`), join each stop against only its own and
-  neighboring cells for cheap candidate pairs (never an all-pairs cross
-  join), keep pairs within the exact haversine distance
-  (`geo_polars.haversine_distance_m`), and take connected components of
-  that edge graph (`geo_polars.connected_components_from_edges`) -- no
-  scikit-learn, no UTM reprojection.
+- ``_read_stops``: drop invalid coordinates (with a warning), fill empty ``parent_station`` with the stop id,
+  reject a ``stop_id`` repeated within one file. Ids repeated between feeds get ``_file_<n>`` suffixes
+  (``io.read_csv_list``), only when several folders are loaded.
+- ``filter_by_aoi``: bounding box in polars, then exact intersection in geopandas.
+- ``group_stops``: stops within ``distance`` metres, transitively, share a ``parent_station``: grid cells,
+  neighbour-cell joins, haversine distance and connected components (no UTM, no scikit-learn).
 """
+
+from __future__ import annotations
 
 import polars as pl
 import geopandas as gpd
+import shapely
 import pandas as pd
 from pathlib import Path
 from typing import Sequence, Union, List, Optional
@@ -41,6 +22,148 @@ from ..utils import io
 from ..utils import geo_polars
 import os
 import warnings
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    from ..models.stop_times import StopTimes
+
+def _merge_stop_clusters(cluster_df: pl.LazyFrame) -> pl.DataFrame:
+    """Merge clusters sharing a parent and name the parent station of each."""
+    # Merge clusters with common parent_station
+    cluster_df = cluster_df.join(
+        cluster_df.filter(
+            pl.col("parent_station").is_not_null()
+            & (pl.col("parent_station") != "")
+        )
+        .group_by("parent_station")
+        .agg(pl.col("cluster").min().alias("merged_cluster")),
+        on="parent_station",
+        how="left",
+    )
+
+    cluster_df = cluster_df.with_columns(
+        [
+            pl.when(pl.col("merged_cluster").is_not_null())
+            .then(pl.col("merged_cluster"))
+            .otherwise(pl.col("cluster"))
+            .alias("final_cluster"),
+            pl.when(
+                pl.col("parent_station").is_not_null()
+                & (pl.col("parent_station") != "")
+            )
+            .then(pl.col("parent_station"))
+            .otherwise(pl.col("stop_id"))
+            .alias("fallback_id"),
+        ]
+    ).drop(["cluster", "merged_cluster"])
+
+    # Assign one parent_station per cluster
+    cluster_df = (
+        # The first stop_id names the station, whatever order the join gave.
+        cluster_df.sort("stop_id")
+        .group_by("final_cluster", maintain_order=True)
+        .agg(
+            [
+                pl.col("stop_id"),
+                pl.col("fallback_id").first().alias("parent_station"),
+            ]
+        )
+        .with_columns(
+            pl.col("parent_station")
+            .cum_count()
+            .over("parent_station")
+            .alias("suffix_count"),
+            pl.col("parent_station").is_duplicated().alias("is_dup"),
+        )
+        .explode(["stop_id"])
+        .with_columns(
+            (
+                pl.when(pl.col("is_dup"))
+                .then(
+                    pl.col("parent_station")
+                    + "_duplicated_"
+                    + pl.col("suffix_count").cast(pl.Utf8)
+                )
+                .otherwise(pl.col("parent_station"))
+            ).alias("parent_station")
+        )
+        .drop(["suffix_count", "is_dup", "final_cluster"])
+        .with_columns(
+            pl.when(
+                pl.col("parent_station").is_null()
+            ).then(
+                pl.lit(None))
+            .otherwise(
+                pl.col("parent_station")
+            ).alias("parent_station")
+        )
+        .with_columns(
+            pl.when(
+                pl.col("parent_station").is_null()
+            ).then(
+                pl.col("stop_id"))
+            .otherwise(
+                pl.col("parent_station")
+            ).alias("parent_station")
+        )
+    )
+
+    cluster_df = cluster_df.collect()
+    return cluster_df
+
+
+def _filter_stops_with_parent(stop_ids: Optional[List[str]], stops: pl.LazyFrame) -> pl.LazyFrame:
+    """Keep the wanted stops and give each a parent station."""
+    if isinstance(stop_ids, list):
+        stop_ids_lf = pl.LazyFrame({"stop_id": stop_ids})
+
+        # Select matching stop_times with just needed columns
+        stops = stops.join(stop_ids_lf, on="stop_id", how="semi")
+    elif stop_ids is not None:
+        if isinstance(stop_ids, pl.DataFrame):
+            stop_ids = stop_ids.lazy()
+
+        columns = stop_ids.collect_schema().names()
+
+        stops = stops.join(stop_ids, on=columns, how="semi")
+
+    if "parent_station" in stops.collect_schema().names():
+        stops = stops.with_columns(
+            (
+                pl.when(pl.col("parent_station").is_null())
+                .then(pl.col("stop_id"))
+                .otherwise(pl.col("parent_station"))
+            ).alias("parent_station")
+        )
+    else:
+        stops = stops.with_columns(pl.col("stop_id").alias("parent_station"))
+    return stops
+
+
+def _fill_empty_stop_ids(stops: pl.LazyFrame) -> pl.LazyFrame:
+    """Null empty ids and fill one from the other."""
+    stops = stops.with_columns(
+        pl.when(pl.col("parent_station") == "")
+        .then(pl.lit(None))
+        .otherwise("parent_station")
+        .alias("parent_station"),
+        pl.when(pl.col("stop_id") == "")
+        .then(pl.lit(None))
+        .otherwise("stop_id")
+        .alias("stop_id")
+    ).with_columns(
+        pl.when(pl.col("parent_station").is_null())
+        .then(pl.col("stop_id"))
+        .otherwise("parent_station")
+        .alias("parent_station"),
+        pl.when(pl.col("stop_id").is_null())
+        .then(pl.col("parent_station"))
+        .otherwise("stop_id")
+        .alias("stop_id")
+    )
+    return stops
+
 
 class Stops:
     """
@@ -102,7 +225,7 @@ class Stops:
         stop_ids: Union[List[str], pl.DataFrame | pl.LazyFrame] = None,
         check_files:bool=False,
         min_file_id:int=0,
-        collision_registry=None,
+        collision_registry: dict | None = None,
     ) -> None:
         """
         Initialize Stops instance and load GTFS stops from one or more files.
@@ -314,6 +437,7 @@ class Stops:
         )
 
         union_geom = aoi.union_all()
+        shapely.prepare(union_geom)  # many stops against one detailed outline
         gdf = gdf[gdf.intersects(union_geom)]
 
         if gdf.empty:
@@ -420,7 +544,7 @@ class Stops:
         # precise than ~0.1m), but left unrounded, that run-to-run jitter
         # can flip which grid cell a stop sitting right on a cell boundary
         # falls into -- silently changing cluster membership (and so
-        # `parent_station`/`direction_conflict` results) between otherwise
+        # `parent_station` results) between otherwise
         # identical runs.
         reference_latitude = round(indexed["stop_lat"].mean(), 6)
         cell_exprs = geo_polars.grid_cell_columns(
@@ -480,7 +604,7 @@ class Stops:
             pl.Series("cluster", [labels[i] for i in indexed["idx"].to_list()])
         ).select("stop_id", "cluster")
 
-    def merge_close_stops(self, distance: float, stop_times=None) -> dict:
+    def merge_close_stops(self, distance: float, stop_times: StopTimes | None = None) -> dict:
         """Gives every group of stops closer than `distance` meters (transitive) one `stop_id`: the smallest id of the group.
 
         Rewrites `stop_id` (and `parent_station` values that name a merged stop) in `self.lf` / `self.gdf`, keeping one row per merged
@@ -531,7 +655,7 @@ class Stops:
             self.stop_ids = list(dict.fromkeys(m.get(i, i) for i in self.stop_ids))
         return m
 
-    def group_stops(self, distance: float):
+    def group_stops(self, distance: float) -> tuple[pl.LazyFrame, gpd.GeoDataFrame]:
         """
         Groups nearby stops by spatial proximity and assigns consistent parent_station values.
 
@@ -577,84 +701,7 @@ class Stops:
 
         cluster_df = stop_ids_df.join(parent_station_df, on=["stop_id"], how="left")
 
-        # Merge clusters with common parent_station
-        cluster_df = cluster_df.join(
-            cluster_df.filter(
-                pl.col("parent_station").is_not_null()
-                & (pl.col("parent_station") != "")
-            )
-            .group_by("parent_station")
-            .agg(pl.col("cluster").min().alias("merged_cluster")),
-            on="parent_station",
-            how="left",
-        )
-
-        cluster_df = cluster_df.with_columns(
-            [
-                pl.when(pl.col("merged_cluster").is_not_null())
-                .then(pl.col("merged_cluster"))
-                .otherwise(pl.col("cluster"))
-                .alias("final_cluster"),
-                pl.when(
-                    pl.col("parent_station").is_not_null()
-                    & (pl.col("parent_station") != "")
-                )
-                .then(pl.col("parent_station"))
-                .otherwise(pl.col("stop_id"))
-                .alias("fallback_id"),
-            ]
-        ).drop(["cluster", "merged_cluster"])
-
-        # Assign one parent_station per cluster
-        cluster_df = (
-            cluster_df.group_by("final_cluster")
-            .agg(
-                [
-                    pl.col("stop_id"),
-                    pl.col("fallback_id").first().alias("parent_station"),
-                ]
-            )
-            .with_columns(
-                pl.col("parent_station")
-                .cum_count()
-                .over("parent_station")
-                .alias("suffix_count"),
-                pl.col("parent_station").is_duplicated().alias("is_dup"),
-            )
-            .explode(["stop_id"])
-            .with_columns(
-                (
-                    pl.when(pl.col("is_dup"))
-                    .then(
-                        pl.col("parent_station")
-                        + "_duplicated_"
-                        + pl.col("suffix_count").cast(pl.Utf8)
-                    )
-                    .otherwise(pl.col("parent_station"))
-                ).alias("parent_station")
-            )
-            .drop(["suffix_count", "is_dup", "final_cluster"])
-            .with_columns(
-                pl.when(
-                    pl.col("parent_station").is_null()
-                ).then(
-                    pl.lit(None))
-                .otherwise(
-                    pl.col("parent_station")
-                ).alias("parent_station")
-            )
-            .with_columns(
-                pl.when(
-                    pl.col("parent_station").is_null()
-                ).then(
-                    pl.col("stop_id"))
-                .otherwise(
-                    pl.col("parent_station")
-                ).alias("parent_station")
-            )
-        )
-
-        cluster_df = cluster_df.collect()
+        cluster_df = _merge_stop_clusters(cluster_df)
 
         # Update gdf and lf
         gdf = self.gdf.drop(columns=["parent_station"]).merge(
@@ -670,7 +717,7 @@ class Stops:
         self,
         path: Union[str, Path, List[Union[str, Path]]],
         stop_ids: Optional[pl.LazyFrame] = None,
-        collision_registry=None,
+        collision_registry: dict | None = None,
     ) -> None:
         """Re-reads `stops.txt` from `path` and replaces `self.lf`.
 
@@ -711,29 +758,7 @@ class Stops:
             & pl.col("stop_lat").is_between(-90, 90) & pl.col("stop_lon").is_between(-180, 180)
         )
 
-        if isinstance(stop_ids, list):
-            stop_ids_lf = pl.LazyFrame({"stop_id": stop_ids})
-
-            # Select matching stop_times with just needed columns
-            stops = stops.join(stop_ids_lf, on="stop_id", how="semi")
-        elif stop_ids is not None:
-            if isinstance(stop_ids, pl.DataFrame):
-                stop_ids = stop_ids.lazy()
-
-            columns = stop_ids.collect_schema().names()
-
-            stops = stops.join(stop_ids, on=columns, how="semi")
-
-        if "parent_station" in stops.collect_schema().names():
-            stops = stops.with_columns(
-                (
-                    pl.when(pl.col("parent_station").is_null())
-                    .then(pl.col("stop_id"))
-                    .otherwise(pl.col("parent_station"))
-                ).alias("parent_station")
-            )
-        else:
-            stops = stops.with_columns(pl.col("stop_id").alias("parent_station"))
+        stops = _filter_stops_with_parent(stop_ids, stops)
 
         stops = (
             stops.join(
@@ -753,25 +778,7 @@ class Stops:
             .drop("parent_station_right")
         )
 
-        stops = stops.with_columns(
-            pl.when(pl.col("parent_station") == "")
-            .then(pl.lit(None))
-            .otherwise("parent_station")
-            .alias("parent_station"),
-            pl.when(pl.col("stop_id") == "")
-            .then(pl.lit(None))
-            .otherwise("stop_id")
-            .alias("stop_id")
-        ).with_columns(
-            pl.when(pl.col("parent_station").is_null())
-            .then(pl.col("stop_id"))
-            .otherwise("parent_station")
-            .alias("parent_station"),
-            pl.when(pl.col("stop_id").is_null())
-            .then(pl.col("parent_station"))
-            .otherwise("stop_id")
-            .alias("stop_id")
-        )
+        stops = _fill_empty_stop_ids(stops)
         stops = stops.filter(pl.col("stop_id").is_not_null() & (pl.col("stop_id") != ""))
         stops = stops.filter(pl.col("stop_lat").is_not_null() & pl.col("stop_lon").is_not_null())
         known = list(getattr(self, "conflicting_stop_ids", None) or [])

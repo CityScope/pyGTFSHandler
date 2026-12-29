@@ -14,6 +14,12 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Sequence, Set, Tuple
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    from datetime import date
+    from typing import Any
+
 logger = logging.getLogger(__name__)
 
 
@@ -57,7 +63,7 @@ def feed_signature(src: Path, coord_decimals: int = 4) -> Tuple[Set[Tuple[float,
     return stops, routes
 
 
-def trips_on_date(src: Path, day) -> int:
+def trips_on_date(src: Path, day: date) -> int:
     """Trips of a feed that run on `day` (a `datetime.date`): calendar.txt weekday + date range, then calendar_dates.txt exceptions.
 
     Args:
@@ -89,7 +95,24 @@ def trips_on_date(src: Path, day) -> int:
     return sum(1 for r in csv.DictReader(f) if (r.get("service_id") or "").strip() in active) if f is not None else 0
 
 
-def find_duplicate_feeds(feeds: Sequence[Path], min_stop_overlap: float = 0.9, min_route_overlap: float = 0.8, service_date=None) -> Dict[Path, Path]:
+def _overlap(a: Set[Tuple[float, float]], b: Set[Tuple[float, float]], tolerance_m: float) -> float:
+    """Share of the stops `a` that lie at the same place in `b`: the same rounded location, or within `tolerance_m` metres when that is positive (two exports of one line
+    place its stops a few metres apart)."""
+    if not a:
+        return 0.0
+    if tolerance_m <= 0 or not b:
+        return len(a & b) / len(a)
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    def xy(p):
+        q = np.array(sorted(p), float)
+        return np.c_[q[:, 1] * 111320.0 * np.cos(np.radians(np.array(sorted(a | b), float)[:, 0].mean())), q[:, 0] * 110540.0]
+    d, _ = cKDTree(xy(b)).query(xy(a))
+    return float((d <= tolerance_m).mean())
+
+
+def find_duplicate_feeds(feeds: Sequence[Path], min_stop_overlap: float = 0.9, min_route_overlap: float = 0.8, service_date: date | None = None, stop_tolerance_m: float = 0.0) -> Dict[Path, Path]:
     """``{duplicate feed: feed to keep}`` among `feeds`.
 
     Feed B duplicates A when at least `min_stop_overlap` of the smaller stop set lies at the same (~10 m) locations in the larger one
@@ -105,6 +128,8 @@ def find_duplicate_feeds(feeds: Sequence[Path], min_stop_overlap: float = 0.9, m
         min_stop_overlap: Share of stops that must match.
         min_route_overlap: Share of route names that must match.
         service_date: Optional date: the copy with more trips that day is kept.
+        stop_tolerance_m: When positive, stops count as the same place within this distance (else the same ~10 m rounded location): an operator's own export of a line the authority's feed also
+            carries (Madrid's interurban lines in the CRTM feed and in the operators' feeds) has its stops a few metres off.
     """
     sig = {Path(f): feed_signature(Path(f)) for f in feeds}
     trips = {p: trips_on_date(p, service_date) for p in sig} if service_date is not None else {p: 0 for p in sig}
@@ -117,7 +142,7 @@ def find_duplicate_feeds(feeds: Sequence[Path], min_stop_overlap: float = 0.9, m
         if s:
             for k in kept:
                 ks, kr = sig[k]
-                if len(s & ks) / len(s) >= min_stop_overlap and (not r or len(r & kr) / len(r) >= min_route_overlap):
+                if _overlap(s, ks, stop_tolerance_m) >= min_stop_overlap and (not r or len(r & kr) / len(r) >= min_route_overlap):
                     owner = k
                     break
         if owner is None:
@@ -128,7 +153,7 @@ def find_duplicate_feeds(feeds: Sequence[Path], min_stop_overlap: float = 0.9, m
     return dup
 
 
-def drop_duplicate_feeds(feeds: Sequence[Path], **kwargs) -> List[Path]:
+def drop_duplicate_feeds(feeds: Sequence[Path], **kwargs: Any) -> List[Path]:
     """`feeds` without the duplicates found by `find_duplicate_feeds`, original order kept.
 
     Args:

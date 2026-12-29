@@ -2,9 +2,7 @@
 times (interpolation) + a multi-day trip using explicit `>=24h` clock values
 + a second trip on the same feed using implicit wraparound with no `>=24h`
 marker + a frequency window itself crossing midnight — all at once, in one
-feed, as requested during plan review ("more challenging tests... combines
-frequencies multiple files interpolation multiple days and the 25 hour
-format together with the 23:59-00:01 format for day changes").
+feed.
 """
 
 from __future__ import annotations

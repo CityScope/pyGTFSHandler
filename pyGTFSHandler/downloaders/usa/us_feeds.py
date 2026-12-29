@@ -5,7 +5,7 @@
     Only the FTA National Transit Database weblinks (`NTDDownloader`): feeds whose link answers with a static GTFS zip.
 ``source="revised"``
     The official list plus a revised list given by the caller (``revised_csv``; the package ships no list -- the US study keeps its own
-    in ``TransitLOSStudies/usa_study/feed_lists/``): systems whose NTD link is dead, blocked, partial or points to the wrong agency
+    in ``TransitLOSStudies/us_counties/additional_data/``): systems whose NTD link is dead, blocked, partial or points to the wrong agency
     (columns ``state, agency, ref, note``). ``ref`` is one of: a direct zip URL; a catalog id ``mdb-N`` / ``tld-N`` / ``ntd-N``
     (downloaded from the Mobility Database archive ``https://files.mobilitydatabase.org/<id>/latest.zip``); a Transitland feed id
     ``f-...`` (archived latest version through the Transitland API, key from ``TRANSITLAND_API_KEY`` or ``api_keys.json``); or
@@ -26,6 +26,11 @@ from typing import Dict, Iterable, List, Optional
 
 import requests
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import os
+
 logger = logging.getLogger(__name__)
 
 TRANSITLAND_BASE = "https://transit.land/api/v2/rest"
@@ -33,7 +38,7 @@ ARCHIVE_URL = "https://files.mobilitydatabase.org/{id}/latest.zip"
 _UA = {"User-Agent": "Mozilla/5.0 pyGTFSHandler"}
 
 
-def load_revised_feeds(revised_csv, states: Optional[Iterable[str]] = None) -> List[Dict[str, str]]:
+def load_revised_feeds(revised_csv: str | os.PathLike, states: Optional[Iterable[str]] = None) -> List[Dict[str, str]]:
     """Rows of a revised feed list; with `states` (abbreviations), the rows of those states plus the ones without a state.
 
     Args:
@@ -49,7 +54,7 @@ def load_revised_feeds(revised_csv, states: Optional[Iterable[str]] = None) -> L
     return [r for r in rows if want is None or not r["state"] or r["state"].upper() in want]
 
 
-def replace_ntd_ids(replace_json) -> Dict[str, str]:
+def replace_ntd_ids(replace_json: str | os.PathLike | None) -> Dict[str, str]:
     """NTD ids whose official weblink is a partial feed, with the agency name: skipped in revised mode.
 
     Args:
@@ -132,7 +137,7 @@ def download_revised_feed(row: Dict[str, str], download_folder: str, timeout: in
 
 
 def download_us_feeds(download_folder: str, source: str = "official", states: Optional[Iterable[str]] = None,
-                      revised_csv=None, replace_json=None) -> Dict[str, List[Path]]:
+                      revised_csv: str | os.PathLike | None = None, replace_json: str | os.PathLike | None = None) -> Dict[str, List[Path]]:
     """Download the US feeds of `states` (all states when omitted) into ``<download_folder>/<STATE>/``.
 
     `source` is ``"official"`` (NTD list only) or ``"revised"`` (NTD list + the caller's revised list). Rows of the revised list

@@ -6,9 +6,6 @@ import polars as pl
 from ...utils import gtfs_checker
 from ...utils import io
 
-from .direction import (
-    _ShapesDirectionMixin,
-)
 from .generation import (
     _ShapesGenerationMixin,
 )
@@ -18,7 +15,7 @@ from .generation import (
 TRIP_ROUND_TIME = 120
 
 
-class Shapes(_ShapesGenerationMixin, _ShapesDirectionMixin):
+class Shapes(_ShapesGenerationMixin):
     """
     Manage GTFS shapes.txt data using Polars LazyFrames.
 
@@ -28,12 +25,6 @@ class Shapes(_ShapesGenerationMixin, _ShapesDirectionMixin):
             with cumulative `shape_dist_traveled`/`shape_total_distance`.
         stop_shapes (pl.LazyFrame): The subset of `lf` rows that are stops
             (i.e. `stop_id` is not null) -- what `Feed.build_lf` joins against.
-            After `assign_direction_ids` runs (during `Feed` construction),
-            this also carries `route_id`, a resolved `direction_id` (0/1,
-            constant across every row of a given `shape_id`), and a boolean
-            `direction_conflict` flag marking rows where the geometry
-            actually disagreed with that shape's reported direction -- see
-            that method.
         gdf (gpd.GeoDataFrame): One row per `shape_id`, with a LINESTRING (or
             POINT, if degenerate) geometry built from `lf`'s points.
     """
@@ -62,36 +53,16 @@ class Shapes(_ShapesGenerationMixin, _ShapesDirectionMixin):
         stops_lf: pl.LazyFrame,
         check_files: bool = False,
         min_file_id: int = 0,
-        collision_registry=None,
+        collision_registry: dict | None = None,
         aoi: Optional[Union[gpd.GeoDataFrame, "gpd.GeoSeries"]] = None,
     ) -> None:
-        """Builds `self.lf`/`self.stop_shapes`/`self.gdf`.
+        """Build ``self.lf``, ``self.stop_shapes`` and ``self.gdf``.
 
         Args:
-            path: GTFS directory/directories to look for `shapes.txt` in.
-                `None` (or no `shapes.txt` found) means every group falls
-                back to the straight-line-between-stops behavior.
-            trip_shape_ids_lf: Output of `StopTimes.generate_shape_ids`,
-                additionally carrying a `real_shape_id` column (see
-                `Feed.load_shapes`) mapping each synthetic `shape_id` to the
-                real `shape_id` its trips reference, if any.
-            stops_lf: The feed's stops LazyFrame (`stop_id`, `stop_lat`, `stop_lon`).
-            aoi: Optional Area of Interest (GeoDataFrame/GeoSeries), same
-                object callers already pass into `Feed.load` for stop
-                filtering. When given, raw `shapes.txt` polylines are
-                pre-filtered by `aoi`'s bounding box (see `_read_shapes_file`)
-                before any of the rest of this pipeline runs -- large
-                national/regional feeds (e.g. a whole-country feed used for
-                one city's study) commonly carry shapes that never come
-                anywhere near the study area at all, and there's no reason
-                to spend memory/time reading, joining, or interpolating
-                their points. Whole shapes are kept or dropped based on
-                whether *any* of their points fall in the bbox -- never
-                cropped to individual in-bbox points -- so a shape's
-                `shape_dist_traveled` stays a continuous, correct cumulative
-                distance over its whole real length even where it dips
-                outside the AOI and back in. `None` (default) skips this
-                entirely, loading every shape unfiltered exactly as before.
+            path: Folder(s) searched for ``shapes.txt``; without it shapes are straight lines between stops.
+            trip_shape_ids_lf: Shape groups with ``real_shape_id``.
+            stops_lf: ``stop_id``, ``stop_lat``, ``stop_lon``.
+            aoi: Whole real shapes with no point in its bounding box are dropped.
         """
         raw_shapes_lf = self._read_shapes_file(
             path, check_files=check_files, min_file_id=min_file_id, collision_registry=collision_registry, aoi=aoi

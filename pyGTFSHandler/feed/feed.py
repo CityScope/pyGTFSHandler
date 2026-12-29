@@ -11,18 +11,11 @@ from ..analysis.filtering import FeedFilteringMixin
 from ..analysis.stops import FeedAnalysisMixin
 from ..analysis.edges import FeedEdgeAnalysisMixin
 
-from .loading import (
-    _FeedLoadingMixin,
-)
+from .loading import _FeedLoadingMixin
+from .patterns import FeedPatternMixin
 
 
-
-"""TODO: revise filter_by_time_range with frequencies
-TODO: revise headway func to work with all possible by, at and hows especially 'shape_direction' 'all' instead of 'max'
-"""
-
-
-class Feed(_FeedLoadingMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAnalysisMixin):
+class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAnalysisMixin):
     """
     Represents and orchestrates a complete GTFS feed.
 
@@ -62,65 +55,35 @@ class Feed(_FeedLoadingMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAna
         load_shapes: bool = True,
         same_stop_distance: float = 3.0,
         dedupe_trips: bool = True,
+        resolve_feed_conflicts: bool = True,
     ) -> None:
-        """Loads, filters and integrates one or more GTFS directories into a `Feed`.
-
-        This is the main entry point of the library: pass one or more
-        uncompressed GTFS directories (or zip files) and get back a `Feed`
-        whose `self.lf` is a single denormalized LazyFrame joining stops,
-        stop_times, trips, routes, calendar and shapes. Internally this
-        just calls `self.load(...)` (component loading/filtering), then
-        `self.load_shapes(...)` and `self.build_lf(...)` -- see those
-        methods' docstrings for the detailed pipeline.
+        """Load, filter and join GTFS folders or zips into ``self.lf``.
 
         Args:
-            gtfs_dirs: One or more paths to GTFS directories or `.zip` files.
-            aoi: Optional Area of Interest (GeoDataFrame/GeoSeries) used to
-                geospatially filter stops.
-            stop_group_distance: If greater than 0, cluster stops within
-                this distance of each other under a shared `parent_station`.
-            start_date: Inclusive lower bound on service dates to load.
-            end_date: Inclusive upper bound on service dates to load.
-            date_type: Optional weekday/weekend/holiday classification
-                filter (see `Calendar.filter_by_date_type`).
-            start_time: Lower bound of the daily time window to load.
-            end_time: Upper bound of the daily time window to load.
-            route_types: Optional route type filter (names, codes, or a
-                mix); `None`/`"all"` keeps every route type.
-            service_ids: Optional explicit `service_id` allow-list.
-            trip_ids: Optional explicit `trip_id` allow-list.
-            stop_ids: Optional explicit `stop_id` allow-list.
-            route_ids: Optional explicit `route_id` allow-list.
-            check_files: If `True` (default), validate each GTFS file's
-                schema/mandatory columns via `utils.gtfs_checker` while loading.
-            min_file_id: Starting index used to tag rows with which source
-                `gtfs_dirs` entry they came from (`file_id` column); relevant
-                mainly when merging feeds with `concat_feeds`.
-            dedupe_trips: If `True` (default), trips that publish the same
-                service twice are removed once a SERVICE DAY is selected: at
-                load when `start_date == end_date`, otherwise when
-                `dedupe_trips_for_day(day)` is called (the scoring does).
-                Only trips running that day are compared, so service ids need
-                no checking (see `utils.trip_dedupe`): same parent-station
-                sequence, a scheduled trip inside a frequency window deleted,
-                overlapping frequency windows joined into one, repeated
-                scheduled trips collapsed.
-            same_stop_distance: Stops closer than this many meters (3 by
-                default; transitive) are the SAME stop: they all get one
-                `stop_id` (the smallest of the group) in `stops`,
-                `stop_times` and `parent_station`. This merges the copies of
-                one stop that several feeds of the same operator carry
-                (`<id>_file_0`, `<id>_file_4`, ...) and the platform records
-                of one pole. `0` disables it.
-            load_shapes: If `True` (default), read real `shapes.txt`
-                geometry where available; if `False`, always use
-                straight-line stop-to-stop shapes (faster, see
-                `load_shapes`'s docstring).
+            gtfs_dirs: GTFS folder(s) or zip(s).
+            aoi: Area used to filter stops.
+            stop_group_distance: If > 0, group stops within this distance under one ``parent_station``.
+            start_date: First service date.
+            end_date: Last service date.
+            date_type: Weekday / weekend / holiday filter.
+            start_time: Daily window start.
+            end_time: Daily window end.
+            route_types: Route type filter; None or ``"all"`` keeps all.
+            service_ids: Allowed ``service_id``s.
+            trip_ids: Allowed ``trip_id``s.
+            stop_ids: Allowed ``stop_id``s.
+            route_ids: Allowed ``route_id``s.
+            check_files: Validate and clean the files while reading.
+            min_file_id: ``file_id`` of the first folder.
+            dedupe_trips: Remove repeated trips of a service day (at load if one day, else in ``dedupe_trips_for_day``).
+            resolve_feed_conflicts: On a service day, keep each stop pattern published by several feeds only in the feeds with most service
+                (at the same moment as ``dedupe_trips``); the comparison is in ``feed_conflicts``.
+            same_stop_distance: Stops closer than this many metres share one ``stop_id``; 0 disables.
+            load_shapes: Use ``shapes.txt``; False uses straight lines between stops.
 
         Raises:
-            ValueError: If any of `gtfs_dirs` is not a valid directory/zip.
-            Exception: If the combination of filters leaves no stops,
-                routes, services, trips, or stop_times.
+            ValueError: If a path is not a folder or zip.
+            Exception: If the filters leave no stops, routes, services, trips or stop times.
         """
         self.calendar, self.routes, self.gtfs_dir, self.stop_times, self.stops, self.trips = self.load(
             gtfs_dirs=gtfs_dirs,
@@ -143,7 +106,10 @@ class Feed(_FeedLoadingMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAna
         if same_stop_distance and same_stop_distance > 0:
             self.stops.merge_close_stops(same_stop_distance, self.stop_times)
 
+        self._assign_stop_patterns()
         self.trip_dedupe_report = {}
+        self.feed_conflicts = None
+        self._resolve_feed_conflicts = resolve_feed_conflicts and len(self.gtfs_dir) > 1
         self._dedupe_on_day_selection = dedupe_trips
         if dedupe_trips and start_date is not None and end_date is not None and \
                 (start_date.date() if isinstance(start_date, datetime) else start_date) == (end_date.date() if isinstance(end_date, datetime) else end_date):
@@ -189,6 +155,7 @@ class Feed(_FeedLoadingMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAna
         services = self.calendar.get_services_in_date(day)
         if not services:
             return
+        lost = self._drop_feed_conflicts(day) if self._resolve_feed_conflicts else set()
         on_day = self.trips.lf.filter(pl.col("service_id").is_in(list(services)))
         ids = on_day.select("trip_id").collect()["trip_id"].to_list()
         keep_other = self.trips.lf.filter(~pl.col("trip_id").is_in(ids))
@@ -205,7 +172,7 @@ class Feed(_FeedLoadingMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAna
             self.stop_times.frequencies = pl.concat([other_f, f]) if other_f is not None else f
         self.trip_dedupe_report = rep
         self._deduped_day = day
-        if rebuild and gone:
+        if rebuild and (gone or lost):
             self.lf = self.build_lf(self.calendar, self.routes, self.shapes, self.stop_times, self.stops, self.trips, self.trip_shape_ids_lf)
 
     def get_representative_date(
@@ -216,53 +183,17 @@ class Feed(_FeedLoadingMixin, FeedFilteringMixin, FeedAnalysisMixin, FeedEdgeAna
         route_types: Optional[list[int] | list[str] | int | str] = None,
         max_candidates: int = 60,
     ) -> Optional[date]:
-        """Picks a single real, "typical" date to run a "typical day"
-        analysis on, when the caller has no specific date in mind.
-
-        Thin wrapper around `representative_date.select_representative_date`
-        -- see that function's docstring for the full algorithm. In short:
-        scores each candidate date by the MEDIAN, across `parent_station`s,
-        of the count of DISTINCT departure times serving that station that
-        day; groups dates into ISO weeks; scores each week by the MEDIAN of
-        its `date_type`-valid days' scores; picks the best-scoring week;
-        returns the day within it closest to that week's median score.
-
-        This replaced an older, weaker proxy that just counted active
-        `service_id`s per candidate date (`Calendar.get_services_in_date`),
-        which had no notion of whether a date's service was actually
-        full/typical and could be dominated by many small/seasonal
-        calendars while a metro area's dominant, highest-stop-density
-        agency had zero calendar coverage that day at all -- the root
-        cause of a real bug where most of Boston's and San Francisco's
-        transit stops silently vanished from `stops.parquet` (see
-        `transitlos.stops.download_and_prepare_stops`'s module docstring).
+        """A typical service date: the best day of the best week (see ``select_representative_date``).
 
         Args:
-            start_date: Lower bound for candidate dates; defaults to
-                `self.calendar.min_date`.
-            end_date: Upper bound for candidate dates; defaults to
-                `self.calendar.max_date`.
-            date_type: `"weekday"` (default) restricts which days of each
-                week count toward that week's score to Monday-Friday;
-                pass `None` to allow every day of the week, or any other
-                `Calendar.VALID_DATE_TYPES` value (e.g. a single weekday
-                name, `"weekend"`, `"holiday"`).
-            route_types: Optional route type filter -- if given, only
-                trips of these route types are counted toward each
-                station's distinct-departure-time score.
-            max_candidates: Caps how many candidate ISO WEEKS are actually
-                evaluated (repurposed from the old per-day meaning, since
-                scoring is now vectorized over the whole window at once
-                rather than one `.collect()` per candidate date) -- weeks
-                are evenly subsampled across the window, so a multi-year
-                calendar range doesn't turn this into an unbounded scan.
+            start_date: First candidate; default the calendar's first date.
+            end_date: Last candidate; default the calendar's last date.
+            date_type: Days that count in each week (``"weekday"``, None for all...).
+            route_types: Count only these route types.
+            max_candidates: Maximum ISO weeks scored.
 
         Returns:
-            The representative `datetime.date`, or `None` if the feed has
-            no calendar date range at all (e.g. no `calendar.txt`/
-            `calendar_dates.txt` rows survived loading). If the window has
-            some calendar coverage but zero real service, a best-effort
-            date is still returned rather than raising.
+            The date, or None without a valid date range.
         """
         lo = start_date.date() if isinstance(start_date, datetime) else start_date
         hi = end_date.date() if isinstance(end_date, datetime) else end_date

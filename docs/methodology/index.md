@@ -8,9 +8,8 @@ non-obvious algorithm or design decision:
   overnight trips are handled without duplicating rows.
 - [Frequency-based trip expansion](frequencies.md) — the headway math that
   turns `frequencies.txt` rows into concrete stop_times departures.
-- [Direction & headway methodology](direction-headway.md) — how geometric
-  `direction_id` is derived from shape bearings, and the RMS-style headway
-  formula used to summarize departure regularity.
+- [Direction & headway methodology](direction-headway.md) — direction sectors from
+  bearings at a station and the headway formula.
 - [Edge & filtering logic](edges-filtering.md) — the distance/geometry math
   behind edge (stop-to-stop segment) construction and the feed-wide
   date/time/route/AOI filter pipeline.

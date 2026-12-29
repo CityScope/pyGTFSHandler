@@ -12,10 +12,8 @@ Nothing to install: each notebook installs the package and downloads its data on
 
 | Notebook | |
 |---|---|
-| Cambridge, Massachusetts, USA -- full example | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/cambridge_massachusetts_usa_example.ipynb) |
-| Direction clustering and headway a Y-shaped worked example | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/direction_and_headway_methodology.ipynb) |
-| Direction & headway methodology | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/direction_conflicts.ipynb) |
-| Quickstart | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/quickstart.ipynb) |
+| Cambridge: headway and speed | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/cambridge_headway_and_speed.ipynb) |
+| Headway and direction: methodology | [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/CityScope/pyGTFSHandler/blob/main/examples/headway_and_direction_methodology.ipynb) |
 
 Documentation and API reference: https://cityscope.github.io/pyGTFSHandler/
 
@@ -29,8 +27,9 @@ Documentation and API reference: https://cityscope.github.io/pyGTFSHandler/
 - Geographic filtering of stops/trips to an Area of Interest (AOI).
 - Date-range, time-range, `route_type`, and id-based filtering.
 - Expansion of `frequencies.txt`-defined trips into concrete departures.
-- Geometry-derived `direction_id` assignment and stop/edge-level speed and headway analysis.
-- Interactive Leaflet route maps and conflict maps.
+- Stop patterns, `direction_id` from them, and speed and headway at stops and edges.
+- Several feeds: the same line kept once, a service day per feed, feeds that can share a day.
+- Interactive Leaflet route maps.
 - Downloaders for the [Mobility Database](https://mobilitydatabase.org/), [TransitLand](https://www.transit.land/), and Spain's NAP open-data portal (with room to add more sources).
 
 Full docs (API reference, methodology notes, runnable example notebooks): **https://CityScope.github.io/pyGTFSHandler/**
@@ -89,7 +88,7 @@ feeds = downloader.search_feeds(country_code="ES")
 downloader.download_feeds(feeds, download_folder="path/to/download")
 ```
 
-`TransitLandDownloader`, and Spain's `downloaders.spain.NAPDownloader` follow the same interface. API keys/secrets are resolved from an explicit `api_key` argument, an environment variable, or an the keys file `~/.config/ptlos/api_keys.json` (never committed) — see `pyGTFSHandler/downloaders/utils/config.py`. See the [downloaders API reference](https://CityScope.github.io/pyGTFSHandler/api/downloaders/base/) for details, and [Adding a downloader](docs/contributing_downloader.md) to add a new GTFS source.
+`TransitLandDownloader`, and Spain's `downloaders.spain.NAPDownloader` follow the same interface. API keys/secrets are resolved from an explicit `api_key` argument, an environment variable, or an the keys file `~/.config/ptlos/api_keys.json` (never committed) — see `pyGTFSHandler/downloaders/utils/config.py`. See the [downloaders API reference](https://CityScope.github.io/pyGTFSHandler/api/pyGTFSHandler/downloaders/base/) for details, and [CONTRIBUTING.md](CONTRIBUTING.md) to add a new GTFS source.
 
 ## Tests
 
@@ -101,9 +100,9 @@ uv run pytest -m "not slow and not network"  # skip real-feed and live-API tests
 
 ## Documentation
 
-- **[Examples](https://CityScope.github.io/pyGTFSHandler/examples/)** — runnable notebooks, including a full Cambridge, MA case study and a walkthrough of the direction/headway methodology.
+- **[Examples](https://CityScope.github.io/pyGTFSHandler/examples/)** — a Cambridge, MA case study and the direction/headway methodology.
 - **[API Reference](https://CityScope.github.io/pyGTFSHandler/api/)** — full class/method documentation.
-- **[Methodology](https://CityScope.github.io/pyGTFSHandler/methodology/)** — the math behind calendar resolution, frequency expansion, and the direction/headway algorithms.
+- **[Methodology](https://CityScope.github.io/pyGTFSHandler/methodology/)** — the math behind calendar resolution, frequency expansion, and the headway algorithms.
 
 To build the docs locally:
 
@@ -118,24 +117,24 @@ uv run mkdocs serve   # live-reloading dev server at http://127.0.0.1:8000
 
 ## License
 
-[GNU General Public License v3.0](LICENSE)
+[EUPL-1.2](LICENSE)
 
 ## Use as a library
 
 pyGTFSHandler never writes into the current working directory. Its small on-disk cache (reverse-geocoding results)
 lives in `pyGTFSHandler.cache.get_cache_dir(namespace, cache_dir=None)`: explicit argument, else
-`$PYGTFSHANDLER_CACHE_DIR/<namespace>`, else `<tempdir>/pygtfshandler-cache/<namespace>`. Downloaders take explicit
+`<cache root>/pygtfshandler/<namespace>`, where the cache root is the one shared by all the packages (`geohierarchy.set_cache_root(path)`, else `$PTLOS_CACHE_DIR`, else `<tempdir>/ptlos-cache`). `pyGTFSHandler.cache.set_cache_dir(path)` or `$PYGTFSHANDLER_CACHE_DIR` moves only this package; a setting in the program beats the variables. Downloaders take explicit
 output folders; API keys come from arguments, environment variables or the file named by `PYGTFSHANDLER_API_KEYS_FILE`.
 
 ```python
-import os
-os.environ["PYGTFSHANDLER_CACHE_DIR"] = "/data/my_project/cache/gtfs"
+from geohierarchy import set_cache_root
+set_cache_root("/data/my_project/cache")   # or: export PTLOS_CACHE_DIR=/data/my_project/cache
 from pyGTFSHandler import Feed
 ```
 
 ## Large files
 
-A pre-commit hook (`tools/check_large_files.py`, installed with `python3 tools/check_large_files.py --install`) refuses a commit with a file over 10 MB once: run the same commit again to keep it. Files over 50 MB are never committed.
+A pre-commit hook (`tools/check_large_files.py`, installed with `python3 tools/check_large_files.py --install`) refuses a commit with a file over 10 MB once: run the same commit again to keep it. Files over 49 MB are never committed.
 
 ## Local files
 

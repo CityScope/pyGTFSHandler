@@ -11,7 +11,7 @@ This page covers the whole path: search for official feeds, rebuild old ones, in
 2. **pyGTFSHandler holds code only.** No hand-made feeds, lists, notes or calibration files under
    `pyGTFSHandler/downloaders/`. A dataset belongs in the package only when **code** builds it from a public source.
    Feeds you assemble by hand, their `ASSUMED.md` and hand-checked lists go to the study repo
-   (`TransitLOSStudies/city_science_network/<city>/gtfs/assumed_*`, `usa_study/feed_lists/`); working notes stay local (`*.local.md`).
+   (`TransitLOSStudies/city_science_network/additional_data/gtfs/<city>/assumed_*`, `us_counties/additional_data/`); working notes stay local (`*.local.md`).
 3. **One feed per service** in a city's `gtfs/` folder: no backups or old copies (the pipeline loads every folder there).
 4. **API keys:** when a source needs a key you do not have, **stop and tell the user** (what to say and where the key goes:
    section 5). Never use a key found online.
@@ -86,16 +86,16 @@ by rules alone.
    source (no constants typed in by hand except documented rules such as the fleet shares).
 5. **Tests**: `tests/downloaders/test_<source>.py` with the network mocked (recorded small responses); check the
    metadata fields and that a missing key raises.
-6. **Docs**: a page under `docs/api/` (or let `mkdocs` pick up the module) and one line in the source table of section 1.
+6. **Docs**: the API page is generated; add one line in the source table of section 1.
 
 Hand-checked lists that complete a source (dead links replaced by hand, partial feeds to skip) are **inputs from the
 study**: the downloader takes their path as an argument (see `downloaders/usa/us_feeds.py`, whose lists live in
-`TransitLOSStudies/usa_study/feed_lists/`).
+`TransitLOSStudies/us_counties/additional_data/`).
 
 ## 5. API keys (the one standard place)
 
 Every key of every package of the project lives in **one file outside every repository**: `~/.config/ptlos/api_keys.json`,
-a JSON object `{"<key name>": "<key>"}` (permissions 600). Both pyCensus (`pycensus.api_keys.resolve_api_key`) and pyGTFSHandler
+a JSON object `{"<key name>": "<key>"}` (permissions 600). Both pyCensus (`pygeofeatures.api_keys.resolve_api_key`) and pyGTFSHandler
 (`pyGTFSHandler.downloaders.utils.config.get_api_key`) read it. Order: a key passed as an argument, then the source's
 environment variable, then the file (`API_KEYS_FILE=<path>` points to another file). The key names are listed in
 `api_keys.example.json` at the root of each package. Never put a key in a repository, a notebook, a log or a message to anyone
@@ -142,11 +142,11 @@ missing, where to look, how to build it, and how to record it. Never invent data
 |---|---|
 | `pyGTFSHandler.downloaders.utils.coverage_check` (`python -m pyGTFSHandler.downloaders.utils.coverage_check --feeds F1 F2 --bbox S W N E --out report.json`) | the automatic check: flagged routes, OSM routes missing from the feeds, OSM stations without a stop, OSM `interval` conflicts. OSM comes from a **downloaded extract** (`--osm region.osm.pbf`), parsed once per file and bbox and cached. |
 | `TransitLOSStudies/city_science_network/code/check_missing_transit.py` (`python -m code.check_missing_transit <city> ...`) | the same per city-science city, plus **underserved clusters** from the last run's scores and the OSM context of each. Writes `<city>/checks/missing_transit.json`. |
-| `downloaders/utils/osm_extract.py` | `download_extract()` (Geofabrik `.osm.pbf`, skipped if present) and `OsmData` (route relations, stations, bus stops, places of a bbox; needs `pip install osmium`, ~2.5 min for a 650 MB country extract, then cached). |
+| `downloaders/utils/osm_extract.py` | `OsmData` (route relations, stations, bus stops, places of a bbox; needs `pip install osmium`, ~2.5 min for a 650 MB country extract, then cached). |
 | `downloaders/utils/fleet_frequency.py` | fleet -> headway, fleet split, rescale, `frequencies.txt`, phase (see `section 8`). |
 | `downloaders.MobilityDatabaseDownloader`, `TransitlandDownloader`, `downloaders/spain/nap.py`, `downloaders/usa/*` | find official feeds. |
 
-Download the region's `.osm.pbf` once (`download_extract`), then run the check after every rebuild of a city and whenever a feed is added. Work the report from the top.
+Download the region's `.osm.pbf` once (`pygeofeatures.osm.fetch_extract`), then run the check after every rebuild of a city and whenever a feed is added. Work the report from the top.
 
 ### 1. Reading the report
 
@@ -182,7 +182,7 @@ Download the region's `.osm.pbf` once (`download_extract`), then run the check a
 
 ### 3. Building the missing line
 
-The common steps (the builder is `TransitLOSStudies/city_science_network/assumed_feeds/build_assumed_feeds.py`):
+The common steps (the builder is `TransitLOSStudies/city_science_network/additional_data/feed_builders/assumed_feeds/build_assumed_feeds.py`):
 
 1. existence and name (a published list, relation or table); 2. stops (published coordinates, else OSM stops within 35-40 m of the path, else interpolated every ~700 m where a gap exceeds 1 km, named "(interpolated)");
 3. path (shortest path on the OSM road/rail network through the stops in order; drop an anchor that makes the path double back; reject a line whose implied speed is outside 10-40 km/h for buses -- rail and BRT have their own ranges);

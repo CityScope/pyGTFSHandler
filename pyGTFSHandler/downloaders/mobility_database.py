@@ -1,31 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Downloader client for the Mobility Database (api.mobilitydatabase.org).
+"""Client for the Mobility Database API (https://mobilitydatabase.org).
 
-The Mobility Database (https://mobilitydatabase.org) is a global, crowd
--sourced catalog of GTFS (and GTFS Realtime) feeds. Its REST API uses
-OAuth2-style bearer tokens obtained from a long-lived refresh token: every
-authorized request first ensures a fresh access token
-(`MobilityDatabaseDownloader._ensure_access_token`), refreshing it
-automatically when it is close to expiry.
-
-Feed search (`search_feeds`) supports the API's filters (provider,
-producer URL, country code, subdivision, municipality, official status,
-bounding box) plus multi-value filters and pagination beyond the API's
-per-request page-size limit, which are handled client-side:
-
-- Multiple values for a single filter (e.g. several `country_code`s) are
-  expanded into the cartesian product of per-filter API calls, with
-  results de-duplicated by feed id.
-- A `None` entry inside a filter list requests feeds where that field is
-  *absent* from the catalog; since the API itself has no "is null" filter,
-  this is implemented as a second pass that fetches the unfiltered result
-  set and keeps only feeds whose field is missing.
-- Requests for more than the API's per-page maximum are paginated
-  automatically by repeating the search with increasing offsets.
-
-Results are returned as a list of `downloaders.utils.models.GTFSFeedMetadata`,
-so they can be downloaded via the shared `download_feeds()` implementation
-from `downloaders.base.BaseGTFSDownloader`.
+A refresh token gives short-lived bearer tokens, renewed automatically. ``search_feeds`` filters by
+provider, producer URL, country, subdivision, municipality, official status and box. Several values of a
+filter become one call per combination, merged by feed id; ``None`` in a list keeps feeds lacking that field
+(a second, unfiltered pass); large limits are paginated by offset.
 """
 
 import itertools
@@ -322,34 +301,24 @@ class MobilityDatabaseDownloader(BaseGTFSDownloader):
         bounding_filter_method: str = "partially_enclosed",
         is_official: Optional[bool] = None,
     ) -> List[GTFSFeedMetadata]:
-        """Search the Mobility Database for GTFS feeds matching filters.
+        """Search the Mobility Database for GTFS feeds.
 
-        Supports multiple values per filter (client-side merged across
-        combinations) and automatic pagination for `limit` values above
-        the API's per-request page size (200).
+        Text filters take a string or a list; None in the list also matches feeds without a value.
 
         Args:
-            aoi: Polygon, MultiPolygon, GeoDataFrame, or GeoSeries defining
-                a geographic area to filter by.
-            limit: Maximum number of feeds to return. Values above 200
-                trigger automatic multi-page fetching.
-            offset: Offset for pagination.
-            provider: Provider name filter. Accepts a string, a list of
-                strings, or a list including `None` to also match feeds
-                with no provider set.
-            producer_url: Producer URL filter, same semantics as `provider`.
-            country_code: Country code filter, same semantics as `provider`.
-            subdivision_name: Subdivision name filter, same semantics as
-                `provider`.
-            municipality: Municipality filter, same semantics as `provider`.
-            bounding_filter_method: Spatial inclusion rule when `aoi` is
-                set. One of "completely_enclosed", "partially_enclosed",
-                "disjoint".
-            is_official: If set, filter by whether the feed is official.
+            aoi: Area to search.
+            limit: Maximum number of feeds; above 200 it pages.
+            offset: Pagination offset.
+            provider: Provider name filter.
+            producer_url: Producer URL filter.
+            country_code: Country code filter.
+            subdivision_name: Subdivision filter.
+            municipality: Municipality filter.
+            bounding_filter_method: ``"completely_enclosed"``, ``"partially_enclosed"`` or ``"disjoint"``.
+            is_official: Filter by official status.
 
         Returns:
-            A list of `GTFSFeedMetadata`, one per matching feed with a
-            usable download URL.
+            Feeds with a download URL.
         """
         MAX_PAGE = 200
         kwargs = dict(
@@ -506,34 +475,19 @@ class MobilityDatabaseDownloader(BaseGTFSDownloader):
         overwrite: bool = False,
         aoi: Optional[AOIType] = None,
     ) -> Optional[str]:
-        """Download and stitch a feed's dataset history into one GTFS zip.
-
-        Mirrors `NAPDownloader.download_historic_stack`, but since
-        `find_dataset_history` already reports each version's real
-        service date range (computed by MobilityData from that version's
-        own calendar), no extra validation of the anchor date is needed
-        before trimming (contrast with NAP's raw publication timestamp,
-        handled by `downloaders.spain.utils.resolve_publication_start_date`).
+        """Download a feed's past versions and stack them into one GTFS zip.
 
         Args:
-            output_path: Directory to assemble the stitched feed in.
-            feed_id: Mobility Database feed id (e.g. `"mdb-10"`).
-            start_date: Start of the date range to cover. Accepts
-                `"today"`, a `date`/`datetime`, or an ISO `"YYYY-MM-DD"`
-                string.
-            end_date: End of the date range to cover.
-            day_separation: Minimum number of days a version is assumed
-                to stay valid for, if service periods don't force it
-                shorter.
-            overwrite: If True, redo the feed even if its stitched output
-                zip already exists.
-            aoi: Optional AOI passed through to `historic_stack` to
-                restrict stops.
+            output_path: Folder to build the feed in.
+            feed_id: Mobility Database id, e.g. ``"mdb-10"``.
+            start_date: First date (``"today"``, a date or a string).
+            end_date: Last date.
+            day_separation: Minimum days a version is taken to stay valid.
+            overwrite: Rebuild even if the output zip exists.
+            aoi: Area to restrict stops to.
 
         Returns:
-            Path to the written `{SOURCE_NAME}_{feed_id}_{start}_{end}.zip`,
-            or `None` if no dataset versions were found covering the
-            requested range.
+            Path of the zip, or None if no version covers the range.
         """
         os.makedirs(output_path, exist_ok=True)
         start_date, end_date = normalize_date_range(start_date, end_date)

@@ -1,0 +1,53 @@
+province_code,province,community,community_authority
+01,Álava,País Vasco,Gobierno Vasco / Diputaciones Forales
+02,Albacete,Castilla-La Mancha,Junta de Comunidades de Castilla-La Mancha
+03,Alicante,Comunidad Valenciana,Generalitat Valenciana (ATMV)
+04,Almería,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+05,Ávila,Castilla y León,Junta de Castilla y León
+06,Badajoz,Extremadura,Junta de Extremadura
+07,Baleares,Baleares,Govern de les Illes Balears (TIB) / Consells Insulars
+08,Barcelona,Cataluña,Generalitat de Catalunya (Autoritat del Transport)
+09,Burgos,Castilla y León,Junta de Castilla y León
+10,Cáceres,Extremadura,Junta de Extremadura
+11,Cádiz,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+12,Castellón,Comunidad Valenciana,Generalitat Valenciana (ATMV)
+13,Ciudad Real,Castilla-La Mancha,Junta de Comunidades de Castilla-La Mancha
+14,Córdoba,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+15,A Coruña,Galicia,Xunta de Galicia
+16,Cuenca,Castilla-La Mancha,Junta de Comunidades de Castilla-La Mancha
+17,Girona,Cataluña,Generalitat de Catalunya (Autoritat del Transport)
+18,Granada,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+19,Guadalajara,Castilla-La Mancha,Junta de Comunidades de Castilla-La Mancha
+20,Gipuzkoa,País Vasco,Gobierno Vasco / Diputaciones Forales
+21,Huelva,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+22,Huesca,Aragón,Gobierno de Aragón
+23,Jaén,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+24,León,Castilla y León,Junta de Castilla y León
+25,Lleida,Cataluña,Generalitat de Catalunya (Autoritat del Transport)
+26,La Rioja,La Rioja,Gobierno de La Rioja
+27,Lugo,Galicia,Xunta de Galicia
+28,Madrid,Madrid,Consorcio Regional de Transportes de Madrid (CRTM)
+29,Málaga,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+30,Murcia,Murcia,Comunidad Autónoma de la Región de Murcia
+31,Navarra,Navarra,Gobierno de Navarra
+32,Ourense,Galicia,Xunta de Galicia
+33,Asturias,Asturias,Consorcio de Transportes de Asturias
+34,Palencia,Castilla y León,Junta de Castilla y León
+35,Las Palmas,Canarias,Gobierno de Canarias / Cabildos
+36,Pontevedra,Galicia,Xunta de Galicia
+37,Salamanca,Castilla y León,Junta de Castilla y León
+38,Santa Cruz de Tenerife,Canarias,Gobierno de Canarias / Cabildos
+39,Cantabria,Cantabria,Gobierno de Cantabria
+40,Segovia,Castilla y León,Junta de Castilla y León
+41,Sevilla,Andalucía,Junta de Andalucía / Consorcios de Transporte Metropolitano
+42,Soria,Castilla y León,Junta de Castilla y León
+43,Tarragona,Cataluña,Generalitat de Catalunya (Autoritat del Transport)
+44,Teruel,Aragón,Gobierno de Aragón
+45,Toledo,Castilla-La Mancha,Junta de Comunidades de Castilla-La Mancha
+46,Valencia,Comunidad Valenciana,Generalitat Valenciana (ATMV)
+47,Valladolid,Castilla y León,Junta de Castilla y León
+48,Bizkaia,País Vasco,Gobierno Vasco / Diputaciones Forales
+49,Zamora,Castilla y León,Junta de Castilla y León
+50,Zaragoza,Aragón,Gobierno de Aragón
+51,Ceuta,Ceuta,Ciudad Autónoma de Ceuta
+52,Melilla,Melilla,Ciudad Autónoma de Melilla

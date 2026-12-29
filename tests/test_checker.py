@@ -129,9 +129,7 @@ def test_transfers_and_feed_info_present_load_fine(tmp_path):
 def test_messy_csv_formatting_is_parsed_correctly(tmp_path):
     """Real-world GTFS exports are often untidy: comment lines, blank lines,
     inconsistent spacing around header/field names and values. None of that
-    should change the parsed result (ported from the old static
-    `tests/gtfs_files/gtfs_1` fixture, inlined here so the exact edge case
-    under test is visible next to the assertion)."""
+    should change the parsed result."""
     directory = _valid_minimal(tmp_path, "messy_csv")
     (directory / "stop_times.txt").write_text(
         " trip_id,arrival_time,departure_time,stop_id , stop_sequence\n"

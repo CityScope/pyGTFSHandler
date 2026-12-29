@@ -40,50 +40,17 @@ def compute_collision_registry(
     min_file_id: int = 0,
     check_files: bool = True,
 ) -> Dict[str, pl.DataFrame]:
-    """Cheap first pass to find which literal id values actually collide
-    across `gtfs_dir` directories, per id namespace.
+    """Find ids used by more than one feed, per id namespace.
 
-    For each namespace in `DEFINING_FILES`, reads *only* the id column (+
-    `file_id`) from that namespace's defining table(s) in every directory,
-    and returns the (normally small) set of id values that appear under
-    more than one distinct `file_id`. This registry is meant to be threaded
-    into every table's `read_csv_list` call (via its `collision_registry`
-    argument) so that a table which only *references* an id (e.g. stop_id
-    in stop_times.txt) makes the exact same suffix-or-not decision as the
-    table that defines it (stops.txt), instead of each table judging
-    collisions independently -- see `read_csv_list`'s docstring/comment for
-    why that consistency matters.
-
-    **Must mirror `read_csv_lazy`'s normalization exactly** (bug found
-    2026-08-12, real MBTA+regional data): `read_csv_lazy` runs
-    `gtfs_checker.normalize_df` when `check_files=True` (the default),
-    which trims whitespace and normalizes internal spaces/diacritics in
-    every string column -- including id columns. Real-world feeds have
-    ids like `"  30235"` (leading whitespace) that normalize down to the
-    exact same string as another feed's clean `"30235"`. If this function
-    compared *raw*, un-normalized strings, it would treat those as two
-    distinct values -- missing a genuine collision entirely, silently
-    leaving both stops with the same final `stop_id` after normalization.
-    That's not just wrong output: two same-id physical stops silently
-    merged then fan out combinatorially in every downstream join keyed on
-    that id (observed: an 18k-row stops table blowing up into a multi-GB,
-    eventually OOM-killing join once `_generate_shapes_file` joined
-    against it). Always run the same normalization here as the real
-    tables will, so this registry's collision verdicts are computed on the
-    exact same final strings `read_csv_list` will actually suffix (or
-    not).
-
-    Returns `{}` (no suffixing anywhere) for the common single-directory
-    case, and also when `min_file_id > 0` (the caller is reserving file-id
-    space for feeds it can't see yet -- see `read_csv_list`).
+    Ids are normalised as the real reads do, so suffixing decisions agree.
 
     Args:
         gtfs_dir: Feed folders loaded together.
-        min_file_id: ``file_id`` of the first folder.
-        check_files: Validate the files first.
+        min_file_id: ``file_id`` of the first folder; above 0 nothing is computed.
+        check_files: Normalise ids as a checked read does.
 
     Returns:
-        ``{namespace: DataFrame of colliding ids}``.
+        ``{namespace: DataFrame of colliding ids}``; ``{}`` for a single folder.
     """
     if len(gtfs_dir) <= 1 or min_file_id > 0:
         return {}

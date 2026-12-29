@@ -1,10 +1,4 @@
-"""Regression coverage for `Feed.get_representative_date`.
-
-Added 2026-08-12: this method was referenced (in a docstring) by
-transitLOS's `download_and_prepare_stops` as the fallback used when no
-explicit `date_range` is given, but did not exist anywhere in
-pyGTFSHandler -- any caller relying on that fallback crashed with
-`AttributeError`. This file locks in a real implementation.
+"""Tests of ``Feed.get_representative_date``.
 """
 
 from __future__ import annotations

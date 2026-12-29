@@ -1,12 +1,6 @@
 """Regression test for genuine collision-only `_file_<n>` id suffixing.
 
-`io.read_csv_list` used to suffix *every* id in *every* table whenever more
-than one GTFS directory was loaded together, even for ids that never
-collide across those directories. `Feed.load` now computes a collision
-registry up front (`io.compute_collision_registry`) and threads it through
-every component's load, so only literal id values that genuinely appear
-under more than one `file_id` get suffixed -- everything else comes back
-exactly as authored.
+Only id values present under more than one ``file_id`` are suffixed; the rest stay as written.
 
 This test builds two synthetic feed directories:
 - Directory A defines stops S1, S2, S3.
@@ -147,18 +141,9 @@ def test_collision_only_suffixing(tmp_path):
 
 
 def test_collision_registry_normalizes_whitespace_like_the_real_loader(tmp_path):
-    """Regression for a real bug found running against real MBTA + regional
-    GTFS data (2026-08-12): one directory's `stops.txt` had a stop_id with
-    leading whitespace (`"  30235"`), which `read_csv_lazy` trims away via
-    `gtfs_checker.normalize_df` (the default `check_files=True` path) --
-    ending up identical to another directory's clean `"30235"`, a genuine
-    collision. But `compute_collision_registry` used to scan the *raw*
-    CSVs without that same normalization, so it compared `"  30235"` !=
-    `"30235"` and never flagged the collision. Both physically distinct
-    stops then silently shared one final `stop_id`, which fanned out into
-    a memory-exploding join downstream (`_generate_shapes_file`, observed
-    OOM-killing a 20GB+ process on real data). This directly recreates that
-    whitespace scenario at the unit level.
+    """The registry must trim ids like the loader: ``"  30235"`` and ``"30235"`` collide.
+
+    Otherwise two different stops share one ``stop_id`` and later joins multiply rows.
     """
     stops_a = [
         {"stop_id": "30235", "stop_name": "Clean id stop", "stop_lat": 40.00, "stop_lon": -3.70},

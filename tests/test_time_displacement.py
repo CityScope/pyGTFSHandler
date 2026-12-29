@@ -1,30 +1,7 @@
-"""Unit tests for `utils.time_parsing.time_displacement`, isolated from the
-full GTFS-loading pipeline (it only needs `trip_id`, `shape_time_traveled`,
-`shape_total_travel_time`, `shape_dist_traveled` columns).
+"""Unit tests of ``utils.time_parsing.time_displacement``.
 
-Regression coverage for a real bug found downstream (transitLOS, 2026-08-12):
-`analysis/stops.py`'s `get_speed_at_stops` returned `null` speed for
-30-90% of stops on real MBTA GTFS data (every Green Line branch at Boylston
-station, among many others). Traced to this function silently backfilling
-any `join_asof` miss (`t_lb`/`t_ub`/`d_lb`/`d_ub`) with the row's OWN point
-*before* computing `distance_weight`, which produced two distinct failure
-modes once nothing could ever be null again:
-
-1. Whenever `target_time` landed exactly on another stop's own
-   `shape_time_traveled` (very common with real, minute-rounded transit
-   schedules), both the backward and forward `join_asof` find that *same*
-   point, so `t_lb == t_ub`. The old `(d_ub - d_lb) / (t_ub - t_lb))`
-   divided by zero -> NaN -> silently null `distance_weight`, even though
-   the answer (`d_lb`, no interpolation needed) required no division at
-   all.
-2. Whenever only one side of the window had a real match (`target_time`
-   beyond the trip's first/last known point), the old code's fallback
-   could produce `t_ub < t_lb` (inverted), silently extrapolating through
-   a wrong-signed denominator instead of clamping to the known side.
-
-No existing test exercised either case (`test_interpolation.py` covers a
-different concern -- missing `departure_time` values, not this along-shape
-distance-at-time-offset lookup) -- this file adds both directly.
+Covers a target time equal to a stop's own time (``t_lb == t_ub``, no division by zero) and a target beyond
+the trip's first or last point (clamp to the known side).
 """
 
 from __future__ import annotations
@@ -92,8 +69,7 @@ def test_no_nan_distance_weight_across_many_closely_spaced_stops():
     """A denser, more realistic trip (stops every ~60-120s, matching the
     minute-level rounding real GTFS schedules commonly have) should never
     produce a NaN distance_weight -- the aggregate-coverage regression
-    guard for this bug (the real MBTA data triggered it on ~30-90% of
-    rows)."""
+    guard."""
     times = [0, 60, 180, 240, 360, 420, 480, 600, 660, 780, 900, 960, 1080, 1200]
     rows = [
         {
@@ -110,7 +86,7 @@ def test_no_nan_distance_weight_across_many_closely_spaced_stops():
         assert nan_count == 0, f"secs_disp={secs_disp}: {nan_count} NaN distance_weight rows"
 
 
-# ---- distance="straight" (2026-11-17: speed on every map is the straight-line distance covered 15 min before / after the stop) ----
+# ---- distance="straight" (straight-line distance covered before / after the stop) ----
 def _u_trip():
     # a U-shaped trip: north 1 km, east 1 km, south 1 km, 300 s per leg (shape distance 1 km per leg)
     dlat = 1000.0 / 111195.0

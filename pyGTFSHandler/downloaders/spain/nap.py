@@ -1,35 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Downloader client for Spain's National Access Point (NAP).
+"""Client for Spain's National Access Point (https://nap.transportes.gob.es/api).
 
-Spain's NAP (https://nap.transportes.gob.es) is the Spanish transport
-ministry's catalog of public transport datasets, including GTFS feeds
-published by regional and municipal operators. Its REST API
-(https://nap.transportes.gob.es/api) is organized around a handful of
-lookup/reference endpoints (regions, transport types, file types,
-organizations) plus a filtering endpoint (`/Fichero/Filter`) that returns
-datasets ("conjuntos de datos") matching those ids.
-
-`NAPDownloader.search_feeds` mirrors that two-step flow: free-text filter
-values (region, transport type, organization names) are first resolved to
-NAP's internal numeric ids via fuzzy name matching (since the API itself
-only filters by id), and the resulting ids are used to query
-`/Fichero/Filter`. Each dataset can bundle several files (`ficherosDto`),
-each downloadable individually; `search_feeds` returns one
-`GTFSFeedMetadata` per file. Because NAP's download links require the
-`ApiKey` header for authentication, `NAPDownloader.download_feeds`
-overrides the base implementation to pass that header through to the
-shared `downloaders.utils.download.download_feeds` helper.
-
-Beyond the common `search_feeds`/`download_feeds` interface, this module
-also exposes `download_historic_stack`, a NAP-specific workflow that
-downloads a dataset's full publication history within a date range and
-stitches the successive GTFS publications into one continuous feed via
-`pyGTFSHandler.utils.stack_gtfs.historic_stack` (trimming each
-publication's `calendar.txt`/`calendar_dates.txt` so consecutive
-publications don't overlap). This has no equivalent in the other
-downloaders, since NAP is, to our knowledge, the only supported source
-that exposes a per-dataset publication history.
+The API filters by id only, so ``search_feeds`` fuzzy-matches region, transport type and organisation names
+to ids and queries ``/Fichero/Filter``, returning one ``GTFSFeedMetadata`` per file of each dataset.
+Downloads need the ``ApiKey`` header, so ``download_feeds`` passes it on. ``download_historic_stack``
+downloads a dataset's publications in a date range and joins them into one feed
+(``stack_gtfs.historic_stack``), trimming calendars so they do not overlap.
 """
+
+from __future__ import annotations
 
 import logging
 import os
@@ -57,6 +36,12 @@ from .utils import (
     process_calendar_dates,
     resolve_publication_start_date,
 )
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import geopandas as gpd
+    import polars as pl
 
 logger = logging.getLogger(__name__)
 
@@ -307,32 +292,21 @@ class NAPDownloader(BaseGTFSDownloader):
         file_description: Union[str, List[str]] = (),
         keep: str = "newest",
     ) -> List[Dict[str, Any]]:
-        """Find NAP datasets ("conjuntos de datos") matching filters.
+        """NAP datasets matching the filters.
 
         Args:
-            region: Region name(s) or NAP region id(s) to filter by.
-            transport_type: Transport mode name(s) or NAP transport type
-                id(s) to filter by.
-            organization: Organization name(s) or NAP organization id(s)
-                to filter by.
-            file_type: File format name or NAP file type id. Defaults to
-                "GTFS".
-            region_type: Region category name(s)/id(s) that `region`
-                values are resolved against (see `get_region_id`).
-            start_date: If set (with `end_date`), only keep datasets with
-                a published file whose validity interval covers this
-                range. Accepts "today", `date`/`datetime`, or
-                `"%d-%m-%Y"`/`"%d%m%Y"` strings.
-            end_date: End of the validity range; see `start_date`.
-            file_description: Substring(s) to match against each
-                dataset's name/description.
-            keep: When filtering by date and a dataset has multiple
-                matching files, which to keep: "newest", "oldest", or
-                "all".
+            region: Region name(s) or id(s).
+            transport_type: Transport mode name(s) or id(s).
+            organization: Organization name(s) or id(s).
+            file_type: File format name or id.
+            region_type: Region category used to resolve ``region``.
+            start_date: With ``end_date``, keep datasets with a file valid over the range.
+            end_date: End of that range.
+            file_description: Text(s) to match in name or description.
+            keep: Files kept when several match: ``"newest"``, ``"oldest"`` or ``"all"``.
 
         Returns:
-            A list of raw NAP dataset dictionaries (each with a
-            `ficherosDto` list of downloadable files).
+            NAP dataset dicts, each with a ``ficherosDto`` file list.
         """
         start_date, end_date = input_date(start_date, end_date)
 
@@ -568,6 +542,40 @@ class NAPDownloader(BaseGTFSDownloader):
             feeds, download_folder, overwrite=overwrite, unzip=unzip, headers=self.headers
         )
 
+    def describe_feeds(
+        self,
+        feeds: List[GTFSFeedMetadata],
+        download_folder: str,
+        municipalities: gpd.GeoDataFrame | None = None,
+        rules: pl.DataFrame | None = None,
+    ) -> tuple:
+        """Operator, managing authority, authority level and route level of every route of downloaded NAP feeds, and the unique lists per feed.
+
+        See `pyGTFSHandler.downloaders.spain.operators`. The feed's name and NAP publisher take part in the rule matching.
+
+        Args:
+            feeds: Feeds as returned by `search_feeds()`.
+            download_folder: Folder they were downloaded into (zips or unzipped folders whose names start with the feed id).
+            municipalities: Optional GeoDataFrame of Spanish municipalities (`GEOID`, `geometry`); default `load_municipalities()` (downloaded once).
+            rules: Optional authority rules table (default: the packaged one).
+
+        Returns:
+            `(feeds_table, routes_table)`; feeds without a downloaded file are skipped.
+        """
+        from pathlib import Path
+
+        from .operators import describe_feeds
+
+        folder = Path(download_folder)
+        items = []
+        for f in feeds:
+            hit = sorted(folder.glob(f"{f.id}_*")) or sorted(folder.glob(f"{f.id}.*"))
+            if not hit:
+                continue
+            org = (f.raw or {}).get("dataset", {}).get("organizacion") or {}
+            items.append({"feed_id": f.id, "path": hit[0], "name": f.name, "publisher": org.get("nombre", "") if isinstance(org, dict) else str(org)})
+        return describe_feeds(items, municipalities=municipalities, rules=rules)
+
     # -------------------------------------------------------------------
     # Historic-publication stitching (NAP-specific)
     # -------------------------------------------------------------------
@@ -582,35 +590,19 @@ class NAPDownloader(BaseGTFSDownloader):
         overwrite: bool = False,
         aoi: Optional[AOIType] = None,
     ) -> List[str]:
-        """Download and stitch a dataset's publication history into one feed.
-
-        For each dataset, downloads every historic publication whose date
-        falls within `[start_date, end_date]` (plus the publication
-        immediately preceding it, to cover the start of the range), trims
-        each publication's `calendar.txt`/`calendar_dates.txt` so
-        consecutive publications don't overlap, and merges them via
-        `pyGTFSHandler.utils.stack_gtfs.historic_stack`.
+        """Download the past publications of NAP datasets and stack each into one GTFS zip.
 
         Args:
-            output_path: Directory to assemble the stitched feed(s) in.
-            datasets: One or more raw NAP dataset dictionaries, as
-                returned by `find_datasets`.
-            start_date: Start of the date range to cover. Accepts
-                "today", `date`/`datetime`, or `"%d-%m-%Y"`/`"%d%m%Y"`
-                strings.
-            end_date: End of the date range to cover.
-            day_separation: Minimum number of days a publication is
-                assumed to stay valid for, if service periods don't force
-                it shorter.
-            overwrite: If True, redo datasets whose stitched output
-                already exists.
-            aoi: Optional AOI passed through to
-                `pyGTFSHandler.utils.stack_gtfs.historic_stack` to restrict
-                stops.
+            output_path: Folder to build the feed in.
+            datasets: Datasets from ``find_datasets``.
+            start_date: First date (``"today"``, a date or a string).
+            end_date: Last date.
+            day_separation: Minimum days a version is taken to stay valid.
+            overwrite: Rebuild even if the output zip exists.
+            aoi: Area to restrict stops to.
 
         Returns:
-            Paths to each dataset's stitched
-            `{SOURCE_NAME}_{dataset_name}_{start}_{end}.zip`.
+            Paths of the zips, one per dataset.
         """
         if not isinstance(datasets, list):
             datasets = [datasets]

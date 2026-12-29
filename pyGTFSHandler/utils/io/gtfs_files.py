@@ -27,7 +27,7 @@ FILE_PAIRS = [
 
 
 
-def search_file(path, file):
+def search_file(path: str | os.PathLike, file: str) -> str | None:
     """
     Recursively searches for the first file that matches the given filename
     in the directory and its subdirectories.
@@ -48,7 +48,7 @@ def search_file(path, file):
 
 
 
-def unzip(file,output_path=None, delete:bool=False, overwrite:bool=True):
+def unzip(file: str | os.PathLike,output_path: str | os.PathLike | None = None, delete:bool=False, overwrite:bool=True) -> str:
     """Extract a zip next to itself (or into ``output_path``).
 
     Args:

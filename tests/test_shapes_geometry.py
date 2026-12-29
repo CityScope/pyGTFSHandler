@@ -1,9 +1,6 @@
 """Tests for real `shapes.txt` geometry usage.
 
-Pre-refactor, `models/shapes.py` never reads `shapes.txt` at all -- "shape
-points" are synthesized purely from stop coordinates, so distance is always
-the straight line between consecutive stops even when a real, longer polyline
-is provided. These tests build a shape that deviates substantially from the
+Distances must follow ``shapes.txt`` when it is given.  a shape that deviates substantially from the
 straight line between its stops and assert the computed distance reflects the
 true polyline length, and that stop coordinates are inserted as vertices on
 that line at the correct position.

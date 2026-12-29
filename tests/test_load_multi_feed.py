@@ -97,11 +97,11 @@ def test_tussam_feed_loads(tussam_zip):
 
 @pytest.mark.slow
 def test_tussam_feed_loads_within_time_budget(tussam_zip):
-    """Performance tripwire (per the plan's lazy-pushdown pass): TUSSAM's
+    """Performance tripwire: TUSSAM's
     ~450k-row, 14MB `stop_times.txt` is the largest file in the local test
     data. Construction should stay comfortably under a few seconds -- a
-    regression back to eagerly re-scanning/re-parsing the CSV multiple times
-    (as `StopTimes.load` used to, before its early lazy checkpoint) would
+    return to eagerly re-scanning/re-parsing the CSV multiple times
+    (without the early lazy checkpoint of `StopTimes.load`) would
     blow well past this budget. The bound is generous on purpose: this is a
     tripwire for gross regressions, not a tight micro-benchmark.
     """
@@ -132,10 +132,7 @@ def test_both_sevilla_feeds_together_no_id_cross_contamination(tussam_zip, metro
 def test_route_map_smoke(tussam_dir, metro_sevilla_dir):
     """Smoke test only: `route_map` should return a folium.Map for a normal
     weekday within both real Sevilla feeds' calendar validity range, without
-    raising. No assertions on the map's contents -- see `route_map`'s own
-    docstring/`examples/route_map_example.ipynb` for what it's expected to
-    show. Uses the same `examples/test_files/sevilla/` folder copy the
-    example notebook loads from, not the zips under `tests/sevilla_data`.
+    raising. No assertions on the map's contents. The feeds are read as folders, not zips.
     """
     import datetime
 

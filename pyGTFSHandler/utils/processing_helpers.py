@@ -9,11 +9,18 @@ plain numpy/pandas (not polars) since they work on small, already-aggregated
 per-stop/per-edge tables rather than the full schedule.
 """
 
+from __future__ import annotations
+
 import numpy as np
 import pandas as pd
 import polars as pl
 from datetime import datetime, timedelta, date, time
 from . import gtfs_checker
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    from typing import Any
 
 ROUTE_TYPES_TRANSLATOR = {
     "bus": ["bus"],
@@ -60,7 +67,7 @@ LEVEL_OF_SERVICES = [
     "F",
 ]
 
-def most_frequent_row_range(values, bins: int=5):
+def most_frequent_row_range(values: Any, bins: int=5) -> list[int]:
     """Indices of the most common level among the values (values under half the 90th percentile are ignored), binned into
     ``bins`` levels.
 
@@ -116,7 +123,7 @@ def most_frequent_row_range(values, bins: int=5):
 
     return indices_in_range.tolist()
 
-def most_frequent_row_index(values, bins: int=5):
+def most_frequent_row_index(values: Any, bins: int=5) -> int | None:
     """The most typical row: the middle row of the longest run of the most common level (see
     :func:`most_frequent_row_range`).
 
@@ -202,7 +209,7 @@ def most_frequent_row_index(values, bins: int=5):
         max_idx = values.loc[indices, "service_intensity"].idxmax()
         return max_idx
 
-def assign_service_quality_to_interval(interval, route_type, service_matrix=SERVICE_MATRIX):
+def assign_service_quality_to_interval(interval: float, route_type: str | int, service_matrix: pd.DataFrame = SERVICE_MATRIX) -> Any:
     """Service quality class for a headway, from the first row of ``service_matrix`` whose interval is at least that
     headway.
 

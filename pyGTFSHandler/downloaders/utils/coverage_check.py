@@ -1,25 +1,22 @@
 # -*- coding: utf-8 -*-
-"""Automatic check for MISSING routes and MISSING / SUSPICIOUS frequencies in a set of GTFS feeds.
+"""Find missing routes and missing or odd frequencies in GTFS feeds.
 
-The check never edits a feed; it produces a ranked work list for a human or an AI agent (see
-`docs/methodology/new_area_gtfs_agent_guide.md, section 7` for what to do with each finding). Four independent checks:
+Feeds are not edited; the result is a ranked work list
+(``docs/methodology/new_area_gtfs_agent_guide.md``, section 7).
 
-1. `route_service_table`      one row per route: weekday departures, peak / midday headway, span, per direction.
-2. `flag_service_table`       rules on that table: no service, only 1-2 trips a day, rail/tram/BRT less frequent than their mode usually is.
-3. `missing_osm_routes`       OpenStreetMap route relations (bus, tram, subway, ...) whose `ref` / name appears in no feed ->
-                              lines that exist on the ground but not in the data.
-   `missing_osm_stations`     OSM rail / tram / metro stations with no feed stop within `radius_m`.
-   `osm_interval_conflicts`   OSM relations that carry an `interval` tag much shorter than the feed's headway of the same line.
-4. `underserved_clusters`     clusters of populated cells with a low score (any table with lat, lon, population, score): a large cluster
-                              with few feed stops is "transit missing"; one with many stops but a low score is "frequency too low".
-                              `cluster_context` then reads what OSM has there (bus stops, rail, places) so the agent knows where to look.
+1. ``route_service_table``: weekday departures, peak and midday headway and span per route and direction.
+2. ``flag_service_table``: no service, only 1-2 trips a day, or rail/tram/BRT unusually infrequent.
+3. ``missing_osm_routes``, ``missing_osm_stations`` (none within ``radius_m``), ``osm_interval_conflicts``
+   (OSM ``interval`` far below the feed's headway).
+4. ``underserved_clusters``: clusters of populated low-score cells (few stops: transit missing; many: too
+   infrequent); ``cluster_context`` reads OSM there.
 
-Command line (feeds only, no score table needed; omit `--osm` to check only the feeds):
+Command line (omit ``--osm`` to check only the feeds):
 
     python -m pyGTFSHandler.downloaders.utils.coverage_check --feeds gtfs/feedA gtfs/feedB --bbox S W N E --osm streets/region.osm.pbf --cache cache/osm/coverage_check --out report.json
 
-OpenStreetMap is read from a DOWNLOADED extract (`.osm.pbf`, the same Geofabrik files the study uses for streets; see `osm_extract.py`) -- never from
-Overpass, which is not meant for metro-area queries. The parsed result is cached per file and bbox, so reruns are instant.
+OSM is read from a downloaded ``.osm.pbf`` (``osm_extract.py``), not Overpass, which is not meant for
+metro-area queries; the parsed result is cached per file and box.
 """
 from __future__ import annotations
 
@@ -35,7 +32,13 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from ...utils.timetabled_frequencies import folder_is_timetable
 from .osm_extract import OsmData
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # annotations only
+    import os
 
 #: GTFS route_type -> family used by the rules (extended route types are folded by `_family`)
 _RAIL = {"metro": 1, "tram": 0, "rail": 2}
@@ -139,7 +142,7 @@ def route_service_table(feed_dirs: Iterable, day: Optional[date] = None) -> pd.D
             first = dict(zip(st["trip_id"], st["dep"]))
         else:
             first = {}
-        fq = _read(fd, "frequencies.txt")
+        fq = _read(fd, "frequencies.txt") if not folder_is_timetable(fd) else pd.DataFrame()
         fq_by_trip = {}
         for r in fq.itertuples():
             fq_by_trip.setdefault(r.trip_id, []).append((_sec(r.start_time), _sec(r.end_time), int(float(r.headway_secs))))
@@ -344,13 +347,7 @@ def missing_osm_stations(feed_dirs: Iterable, osm: OsmData, radius_m: float = 30
 def underserved_clusters(cells: pd.DataFrame, *, score_col: str = "score", lat_col: str = "lat", lon_col: str = "lon", pop_col: str = "population",
                          low_score: float = 25.0, min_cell_pop: float = 150.0, tile_deg: float = 0.05, min_pop: Optional[float] = None,
                          min_share: float = 0.01, top: int = 8, stops: Optional[pd.DataFrame] = None) -> List[dict]:
-    """Large connected groups of populated cells with a score below `low_score`.
-
-    `cells` is any table of populated places with a score (the city-science `results/downloads/h3_res7.parquet` once `lat`/`lon` are taken
-    from the H3 centres). Cells are binned in `tile_deg` tiles (0.05 deg ~ 5 km), 8-neighbour tiles are joined, and a cluster is kept when
-    its population is at least `max(min_pop or 30,000, min_share x total)`. Each cluster reports its bounding box (padded by 0.03 deg), population,
-    population-weighted mean score and, when `stops` is given, how many feed stops lie inside: few stops = transit missing, many stops
-    with a low score = frequencies too low (research the operator's timetable).
+    """Connected groups of populated cells scoring below ``low_score``.
 
     Args:
         cells: Populated places with a score.
@@ -358,13 +355,13 @@ def underserved_clusters(cells: pd.DataFrame, *, score_col: str = "score", lat_c
         lat_col: Latitude column.
         lon_col: Longitude column.
         pop_col: Population column.
-        low_score: Cells scoring below this are underserved.
+        low_score: Threshold for underserved.
         min_cell_pop: Cells with fewer people are ignored.
         tile_deg: Tile size in degrees.
         min_pop: Minimum cluster population (default 30,000).
         min_share: Minimum cluster population as a share of the total.
         top: Number of clusters returned.
-        stops: Optional feed stops, to count those inside each cluster.
+        stops: Feed stops to count inside each cluster.
 
     Returns:
         Clusters (bbox, population, mean score, stops inside), largest first.
@@ -429,7 +426,7 @@ def cluster_context(bbox: Sequence[float], osm: OsmData) -> dict:
 # report + CLI
 # ----------------------------------------------------------------------------------------------------------------------
 
-def run_check(feed_dirs: Sequence, bbox: Sequence[float], *, osm_pbf=None, cache: Optional[Path] = None, day: Optional[date] = None) -> dict:
+def run_check(feed_dirs: Sequence, bbox: Sequence[float], *, osm_pbf: str | os.PathLike = None, cache: Optional[Path] = None, day: Optional[date] = None) -> dict:
     """Run checks 1-3 and return a JSON-serialisable report (`summary` first, then the work lists).
 
     `osm_pbf` = a downloaded `.osm.pbf` covering `bbox` (south, west, north, east); without it only the feed checks run.

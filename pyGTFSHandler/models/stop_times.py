@@ -67,8 +67,6 @@ The final output of the class is a clean, comprehensive Polars LazyFrame (`self.
 all stop times, including those generated from frequencies, ready for advanced analysis.
 """
 
-"TODO: Check if stop_times already has n_trips in the time bounds delete the frequency and warn. "
-"Check that n_trips in frequency has in stop times no other trip_ids from the same route"
 
 from ..utils import time_parsing
 from ..utils.time_parsing import normalize_time_expr, SECS_PER_DAY
@@ -80,34 +78,258 @@ from .frequencies import FrequenciesMixin
 TRIP_ROUND_TIME: int = 300
 
 
+def _read_clean_stop_times(self: 'StopTimes', paths: list[Path], trip_ids: Optional[List[str]], check_files: bool, min_file_id: int, collision_registry: dict, trips: pl.LazyFrame) -> None:
+    """Read stop times, drop unknown trips, fix sequences, nulls and stop filter."""
+    # --- Main Processing Pipeline ---
+    self.lf: pl.LazyFrame = self._read_stop_times(paths, trip_ids, check_files=check_files, min_file_id=min_file_id, collision_registry=collision_registry)
+
+    # Referential integrity: drop stop_times.txt rows whose trip_id has
+    # no matching row in trips.txt (a dangling reference) *before* any
+    # frequency-driven trip_id expansion happens below -- doing this
+    # check later, against the post-expansion trip_ids, would wrongly
+    # flag every legitimate frequency-generated instance as orphaned.
+    known_trip_ids = trips.select("trip_id").unique()
+    orphaned_trip_ids = (
+        self.lf.select("trip_id").unique().join(known_trip_ids, on="trip_id", how="anti").collect()
+    )
+    self.lf = self.lf.join(known_trip_ids, on="trip_id", how="semi")
+    if orphaned_trip_ids.height > 0:
+        warnings.warn(
+            f"{orphaned_trip_ids.height} trip_id(s) in stop_times.txt "
+            f"do not exist in trips.txt; their stop_times were dropped."
+        )
+
+    self.lf = self._correct_sequence(self.lf)
+    self.lf, self.fixed_times = self._fix_nulls_easy(self.lf)
+    self.lf = self._normalize_times(self.lf)
+
+
+def _load_frequency_windows(self: 'StopTimes', paths: list[Path], trip_ids: Optional[List[str]], check_files: bool, min_file_id: int, collision_registry: dict, trips: pl.LazyFrame) -> None:
+    """Read and check frequencies and add shape times."""
+    self.frequencies: Optional[pl.LazyFrame] = self._read_frequencies(
+        paths, trip_ids, check_files=check_files, min_file_id=min_file_id, collision_registry=collision_registry
+    )
+
+    if self.frequencies is not None:
+        self.lf = self.lf.collect().lazy()
+
+        self.frequencies = self.frequencies.join(self.lf, on="trip_id", how="semi")
+        self.frequencies = self._drop_timetabled_frequencies(self.lf, self.frequencies, trips)
+
+    if self.frequencies is not None:
+        if check_files:
+            self.frequencies = self._filter_repeated_frequencies_with_trips(
+                self.frequencies, trips
+            )
+        self.frequencies = self.frequencies.collect().lazy()
+        self.frequencies = self._frequencies_midnight_crossing(self.frequencies)
+        if check_files:
+            self.lf, self.frequencies = self._check_frequencies_in_stop_times(
+                self.lf, self.frequencies
+            )
+
+        self.lf = self.lf.collect().lazy()
+        self.frequencies = self.frequencies.collect().lazy()
+
+    self.lf = self._add_shape_time_and_midnight_crossing(self.lf)
+
+    if self.frequencies is not None:
+        self.frequencies = self._add_departure_time_to_frequencies(
+            self.lf, self.frequencies
+        )
+
+
+def _finish_frequency_trips(self: 'StopTimes', start_time: Optional[datetime], end_time: Optional[datetime], check_files: bool, trips: pl.LazyFrame) -> None:
+    """Expand midnight frequencies, reconcile windows and set ``trips_lf``."""
+    if self.frequencies is not None:
+        self.frequencies = self._fix_headway(self.frequencies)
+        self.lf, self.frequencies = self._midnight_frequencies_to_stop_times(
+            self.lf, self.frequencies
+        )
+        if start_time and end_time:
+            self.frequencies = self.frequencies.filter(
+                (pl.col("start_time") < time_parsing.time_to_seconds(end_time))
+                & (pl.col("end_time") > time_parsing.time_to_seconds(start_time))
+            )
+
+        # Eagerly evaluate frequencies to checkpoint results
+        self.frequencies = self.frequencies.collect().lazy()
+
+        # Reconcile each trip's chain of windows against headway_secs
+        # after every load-time filter (initial start/end window,
+        # midnight-crossing split) has already shrunk/adjusted them --
+        # always run, regardless of check_files, so no window's fractional
+        # trailing period leaks into an adjacent window.
+        self.frequencies = self._reconcile_frequency_windows(
+            self.frequencies, check_files=check_files
+        )
+        self.frequencies = self.frequencies.collect().lazy()
+
+        self.frequencies = self._add_frequencies_n_trips(self.frequencies)
+
+        # Recalculate travel times as new trips may have been added
+        self.lf = self._add_shape_time_and_midnight_crossing(self.lf)
+        self.lf = self.lf.collect().lazy()
+
+        if "orig_trip_id" in self.lf.collect_schema().names():
+            unique_trip_ids: pl.LazyFrame = (
+                self.lf.select(["trip_id", "orig_trip_id"])
+                .unique()
+                .rename({"trip_id": "new_trip_id"})
+            )
+
+            # Join the trips table with this mapping. This duplicates the original
+            # trip's data (route_id, service_id, etc.) for each new generated trip_id.
+            trips = (
+                trips.join(
+                    unique_trip_ids,
+                    left_on="trip_id",
+                    right_on="orig_trip_id",
+                    how="right",  # Right join ensures all new trip_ids from stop_times are included.
+                )
+                .with_columns(pl.col("new_trip_id").alias("trip_id"))
+                .drop("new_trip_id", "orig_trip_id")
+            )
+
+            self.lf = self.lf.drop("orig_trip_id")
+
+    # `day_offset` resolves each stop's real day, so trips are not duplicated.
+    self.trips_lf = trips
+
+
+def _stop_times_paths(paths: list[Path]) -> list[Path]:
+    """Path of ``stop_times.txt`` per feed, None where missing."""
+    stop_times_paths: List[Path] = []
+    file = "stop_times.txt"
+    for p in paths:
+        new_p = io.search_file(p, file=file)
+        if new_p is None:
+            stop_times_paths.append(None)
+            warnings.warn(f"File {file} does not exist in {p}", UserWarning)
+        else:
+            stop_times_paths.append(new_p)
+    return stop_times_paths
+
+
+def _drop_invalid_times_to_seconds(stop_times: pl.LazyFrame) -> pl.LazyFrame:
+    """Drop invalid times, fill one from the other and convert to seconds."""
+    # Lazily count rows with invalid (null) times
+    null_count_expr = (
+        ((pl.col("departure_time") == pl.lit("None")) | (pl.col("arrival_time") == pl.lit("None")))
+        .sum()
+        .alias("num_invalid_rows")
+    )
+
+    null_count_df = stop_times.select(null_count_expr).collect()
+    num_invalid_rows = null_count_df.item()  # extract scalar
+
+    # Warn (in Python, after the lazy step)
+    if num_invalid_rows > 0:
+        warnings.warn(f"{num_invalid_rows} rows dropped due to invalid time values in stop_times.", UserWarning)
+
+
+    # Only drop rows with the "None" sentinel (a genuinely malformed,
+    # unparseable time string) -- a real null (blank field, meant to be
+    # interpolated later by `_fix_nulls_easy`) must survive here. Using
+    # `!= "None"` alone would also drop every null row, since `null !=
+    # "None"` evaluates to null, which `.filter()` treats as "exclude" --
+    # silently discarding the stop entirely instead of leaving a gap to
+    # interpolate.
+    stop_times = stop_times.filter(
+        pl.col("arrival_time").is_null() | (pl.col("arrival_time") != pl.lit("None"))
+    )
+
+    stop_times = stop_times.filter(
+        pl.col("departure_time").is_null() | (pl.col("departure_time") != pl.lit("None"))
+    )
+
+    stop_times = stop_times.with_columns(
+        [
+            pl.when(pl.col("departure_time").is_null())
+            .then(pl.col("arrival_time"))
+            .otherwise(pl.col("departure_time"))
+            .alias("departure_time"),
+            pl.when(pl.col("arrival_time").is_null())
+            .then(pl.col("departure_time"))
+            .otherwise(pl.col("arrival_time"))
+            .alias("arrival_time"),
+        ]
+    )
+
+    # Safely cast times to seconds
+    stop_times = stop_times.with_columns([
+        (
+            (pl.col("departure_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
+            + (pl.col("departure_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
+            + (pl.col("departure_time").str.slice(6, 2).cast(pl.Int32, strict=False))
+        ).alias("departure_time"),
+
+        (
+            (pl.col("arrival_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
+            + (pl.col("arrival_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
+            + (pl.col("arrival_time").str.slice(6, 2).cast(pl.Int32, strict=False))
+        ).alias("arrival_time"),
+
+        pl.lit(False).alias("next_day"),
+    ])
+    return stop_times
+
+
+def _clip_frequency_windows(strict: bool, self: 'StopTimes', end_secs: int, start_secs: int) -> pl.LazyFrame:
+    """Clip the frequency windows to the time range."""
+    if strict:
+        filtered_frequencies = self.frequencies.filter(
+            (pl.col("start_time") < end_secs) & (pl.col("end_time") > start_secs)
+        )
+
+        filtered_frequencies = filtered_frequencies.with_columns(
+            [
+                pl.when(pl.col("end_time") > end_secs)
+                .then(end_secs)
+                .otherwise(pl.col("end_time"))
+                .alias("end_time"),
+                pl.when(pl.col("start_time") < start_secs)
+                .then(start_secs)
+                .otherwise(pl.col("start_time"))
+                .alias("start_time"),
+            ]
+        )
+
+    else:
+        filtered_frequencies = self.frequencies.filter(
+            (pl.col("start_time") < end_secs) & (pl.col("end_time") > start_secs)
+        )
+
+        filtered_frequencies = filtered_frequencies.with_columns(
+            [
+                pl.when(pl.col("end_time") > end_secs)
+                .then(end_secs)
+                .otherwise(pl.col("end_time"))
+                .alias("end_time"),
+                pl.when(
+                    (pl.col("start_time") - pl.col("shape_total_travel_time"))
+                    < (start_secs - pl.col("shape_total_travel_time"))
+                )
+                .then(
+                    pl.when((start_secs - pl.col("shape_total_travel_time")) < 0)
+                    .then(0)
+                    .otherwise(start_secs - pl.col("shape_total_travel_time"))
+                )
+                .otherwise(pl.col("start_time"))
+                .alias("start_time"),
+            ]
+        )
+    return filtered_frequencies
+
+
 class StopTimes(FrequenciesMixin):
-    """
-    Manages and processes GTFS stop_times.txt and frequencies.txt data.
-
-    This class provides a comprehensive pipeline for reading, cleaning, and enriching
-    stop time data from GTFS feeds. It leverages Polars LazyFrames for efficient,
-    memory-friendly processing.
-
-    Key Features:
-        - Reads and combines data from multiple GTFS sources.
-        - Filters data by `stop_ids`, `trip_ids`, and time windows.
-        - Normalizes GTFS times to seconds within a 0-24 hour day, using a `next_day`
-          flag for services crossing midnight.
-        - Corrects invalid or missing `stop_sequence` values.
-        - Interpolates missing arrival/departure times (a more complex interpolation
-          can be done together with the shapes file in the feed class).
-        - Calculates cumulative and total travel times for each trip.
-        - Expands frequency-based services into explicit stop times, creating new
-          trip records for analysis.
-        - Generates canonical shape IDs by grouping trips with identical stop
-          patterns and similar travel times.
+    """Read and clean ``stop_times.txt`` and ``frequencies.txt``.
 
     Attributes:
-        paths (List[Path]): A list of Path objects to the GTFS directories.
-        lf (pl.LazyFrame): The main LazyFrame containing the processed stop times data.
-        fixed_times (bool): A flag indicating if any stop times were interpolated.
-        frequencies (Optional[pl.LazyFrame]): A LazyFrame for processed frequencies data,
-                                               or None if not present.
+        paths: GTFS folders.
+        lf: Processed stop times.
+        fixed_times: Whether null times were interpolated.
+        frequencies: Processed frequencies, or None.
     """
     def __init__(
         self,
@@ -135,14 +357,14 @@ class StopTimes(FrequenciesMixin):
     def load(
         self,
         path: Union[str, Path, List[Union[str, Path]]],
-        trips,
+        trips: pl.LazyFrame,
         start_time: Optional[datetime] = None,
         end_time: Optional[datetime] = None,
         stop_ids: Optional[List[str] | pl.DataFrame | pl.LazyFrame] = None,
         trip_ids: Optional[List[str]] = None,
         check_files:bool=False,
         min_file_id: int=0,
-        collision_registry=None,
+        collision_registry: dict | None = None,
     ) -> None:
         """
         Initializes the StopTimes instance and runs the processing pipeline.
@@ -169,28 +391,7 @@ class StopTimes(FrequenciesMixin):
         else:
             paths: List[Path] = [Path(p) for p in path]
 
-        # --- Main Processing Pipeline ---
-        self.lf: pl.LazyFrame = self._read_stop_times(paths, trip_ids, check_files=check_files, min_file_id=min_file_id, collision_registry=collision_registry)
-
-        # Referential integrity: drop stop_times.txt rows whose trip_id has
-        # no matching row in trips.txt (a dangling reference) *before* any
-        # frequency-driven trip_id expansion happens below -- doing this
-        # check later, against the post-expansion trip_ids, would wrongly
-        # flag every legitimate frequency-generated instance as orphaned.
-        known_trip_ids = trips.select("trip_id").unique()
-        orphaned_trip_ids = (
-            self.lf.select("trip_id").unique().join(known_trip_ids, on="trip_id", how="anti").collect()
-        )
-        self.lf = self.lf.join(known_trip_ids, on="trip_id", how="semi")
-        if orphaned_trip_ids.height > 0:
-            warnings.warn(
-                f"{orphaned_trip_ids.height} trip_id(s) in stop_times.txt "
-                f"do not exist in trips.txt; their stop_times were dropped."
-            )
-
-        self.lf = self._correct_sequence(self.lf)
-        self.lf, self.fixed_times = self._fix_nulls_easy(self.lf)
-        self.lf = self._normalize_times(self.lf)
+        _read_clean_stop_times(self, paths, trip_ids, check_files, min_file_id, collision_registry, trips)
 
         if stop_ids is not None:
             self.lf = self._filter_by_stop_id(self.lf, stop_ids)
@@ -200,34 +401,7 @@ class StopTimes(FrequenciesMixin):
         if self.fixed_times:
             warnings.warn("Some departure times are null and have been interpolated")
 
-        self.frequencies: Optional[pl.LazyFrame] = self._read_frequencies(
-            paths, trip_ids, check_files=check_files, min_file_id=min_file_id, collision_registry=collision_registry
-        )
-
-        if self.frequencies is not None:
-            self.lf = self.lf.collect().lazy()
-
-            self.frequencies = self.frequencies.join(self.lf, on="trip_id", how="semi")
-            if check_files:
-                self.frequencies = self._filter_repeated_frequencies_with_trips(
-                    self.frequencies, trips
-                )
-            self.frequencies = self.frequencies.collect().lazy()
-            self.frequencies = self._frequencies_midnight_crossing(self.frequencies)
-            if check_files:
-                self.lf, self.frequencies = self._check_frequencies_in_stop_times(
-                    self.lf, self.frequencies
-                )
-
-            self.lf = self.lf.collect().lazy()
-            self.frequencies = self.frequencies.collect().lazy()
-
-        self.lf = self._add_shape_time_and_midnight_crossing(self.lf)
-
-        if self.frequencies is not None:
-            self.frequencies = self._add_departure_time_to_frequencies(
-                self.lf, self.frequencies
-            )
+        _load_frequency_windows(self, paths, trip_ids, check_files, min_file_id, collision_registry, trips)
 
         if start_time and end_time:
             self.lf = self.lf.collect().lazy()
@@ -244,63 +418,7 @@ class StopTimes(FrequenciesMixin):
         # Eagerly evaluate to checkpoint the result and optimize subsequent queries
         self.lf = self.lf.collect().lazy()
 
-        if self.frequencies is not None:
-            self.frequencies = self._fix_headway(self.frequencies)
-            self.lf, self.frequencies = self._midnight_frequencies_to_stop_times(
-                self.lf, self.frequencies
-            )
-            if start_time and end_time:
-                self.frequencies = self.frequencies.filter(
-                    (pl.col("start_time") < time_parsing.time_to_seconds(end_time))
-                    & (pl.col("end_time") > time_parsing.time_to_seconds(start_time))
-                )
-
-            # Eagerly evaluate frequencies to checkpoint results
-            self.frequencies = self.frequencies.collect().lazy()
-
-            # Reconcile each trip's chain of windows against headway_secs
-            # after every load-time filter (initial start/end window,
-            # midnight-crossing split) has already shrunk/adjusted them --
-            # always run, regardless of check_files, so no window's fractional
-            # trailing period leaks into an adjacent window.
-            self.frequencies = self._reconcile_frequency_windows(
-                self.frequencies, check_files=check_files
-            )
-            self.frequencies = self.frequencies.collect().lazy()
-
-            self.frequencies = self._add_frequencies_n_trips(self.frequencies)
-
-            # Recalculate travel times as new trips may have been added
-            self.lf = self._add_shape_time_and_midnight_crossing(self.lf)
-            self.lf = self.lf.collect().lazy()
-
-            if "orig_trip_id" in self.lf.collect_schema().names():
-                unique_trip_ids: pl.LazyFrame = (
-                    self.lf.select(["trip_id", "orig_trip_id"])
-                    .unique()
-                    .rename({"trip_id": "new_trip_id"})
-                )
-
-                # Join the trips table with this mapping. This duplicates the original
-                # trip's data (route_id, service_id, etc.) for each new generated trip_id.
-                trips = (
-                    trips.join(
-                        unique_trip_ids,
-                        left_on="trip_id",
-                        right_on="orig_trip_id",
-                        how="right",  # Right join ensures all new trip_ids from stop_times are included.
-                    )
-                    .with_columns(pl.col("new_trip_id").alias("trip_id"))
-                    .drop("new_trip_id", "orig_trip_id")
-                )
-
-                self.lf = self.lf.drop("orig_trip_id")
-
-        # `day_offset` on `self.lf` already resolves which real calendar day
-        # each stop belongs to (see `_normalize_times`), so trips no longer
-        # need to be duplicated as a separate "_night" service_id/trip_id
-        # variant the way the old single-bit `next_day` scheme required.
-        self.trips_lf = trips
+        return _finish_frequency_trips(self, start_time, end_time, check_files, trips)
 
     def _read_stop_times(
         self, paths, trip_ids: Optional[List[str]] = None, check_files: bool=False, min_file_id: int=0, collision_registry=None
@@ -326,15 +444,7 @@ class StopTimes(FrequenciesMixin):
         Raises:
             FileNotFoundError: If no `stop_times.txt` files are found in the given paths.
         """
-        stop_times_paths: List[Path] = []
-        file = "stop_times.txt"
-        for p in paths:
-            new_p = io.search_file(p, file=file)
-            if new_p is None:
-                stop_times_paths.append(None)
-                warnings.warn(f"File {file} does not exist in {p}", UserWarning)
-            else:
-                stop_times_paths.append(new_p)
+        stop_times_paths = _stop_times_paths(paths)
 
         schema_dict, _ = gtfs_checker.get_df_schema_dict("stop_times.txt")
         stop_times: pl.LazyFrame = io.read_csv_list(
@@ -373,65 +483,7 @@ class StopTimes(FrequenciesMixin):
         # repeatedly.
         stop_times = stop_times.collect().lazy()
 
-        # Lazily count rows with invalid (null) times
-        null_count_expr = (
-            ((pl.col("departure_time") == pl.lit("None")) | (pl.col("arrival_time") == pl.lit("None")))
-            .sum()
-            .alias("num_invalid_rows")
-        )
-
-        null_count_df = stop_times.select(null_count_expr).collect()
-        num_invalid_rows = null_count_df.item()  # extract scalar
-
-        # Warn (in Python, after the lazy step)
-        if num_invalid_rows > 0:
-            warnings.warn(f"{num_invalid_rows} rows dropped due to invalid time values in stop_times.", UserWarning)
-
-
-        # Only drop rows with the "None" sentinel (a genuinely malformed,
-        # unparseable time string) -- a real null (blank field, meant to be
-        # interpolated later by `_fix_nulls_easy`) must survive here. Using
-        # `!= "None"` alone would also drop every null row, since `null !=
-        # "None"` evaluates to null, which `.filter()` treats as "exclude" --
-        # silently discarding the stop entirely instead of leaving a gap to
-        # interpolate.
-        stop_times = stop_times.filter(
-            pl.col("arrival_time").is_null() | (pl.col("arrival_time") != pl.lit("None"))
-        )
-
-        stop_times = stop_times.filter(
-            pl.col("departure_time").is_null() | (pl.col("departure_time") != pl.lit("None"))
-        )
-
-        stop_times = stop_times.with_columns(
-            [
-                pl.when(pl.col("departure_time").is_null())
-                .then(pl.col("arrival_time"))
-                .otherwise(pl.col("departure_time"))
-                .alias("departure_time"),
-                pl.when(pl.col("arrival_time").is_null())
-                .then(pl.col("departure_time"))
-                .otherwise(pl.col("arrival_time"))
-                .alias("arrival_time"),
-            ]
-        )
-
-        # Safely cast times to seconds
-        stop_times = stop_times.with_columns([
-            (
-                (pl.col("departure_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
-                + (pl.col("departure_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
-                + (pl.col("departure_time").str.slice(6, 2).cast(pl.Int32, strict=False))
-            ).alias("departure_time"),
-
-            (
-                (pl.col("arrival_time").str.slice(0, 2).cast(pl.Int32, strict=False) * 3600)
-                + (pl.col("arrival_time").str.slice(3, 2).cast(pl.Int32, strict=False) * 60)
-                + (pl.col("arrival_time").str.slice(6, 2).cast(pl.Int32, strict=False))
-            ).alias("arrival_time"),
-
-            pl.lit(False).alias("next_day"),
-        ])
+        stop_times = _drop_invalid_times_to_seconds(stop_times)
 
         return stop_times
 
@@ -483,50 +535,15 @@ class StopTimes(FrequenciesMixin):
         return stop_times
 
     def _normalize_times(self, stop_times: pl.LazyFrame) -> pl.LazyFrame:
-        """
-        Resolves each trip's `arrival_time`/`departure_time` into a `day_offset`
-        (0, 1, 2, ...) and a 0-24h `time_of_day`, regardless of whether the
-        source feed encoded overnight trips explicitly (e.g. ``25:10:00``,
-        parsed by `_read_stop_times` as the literal, unbounded 90600 seconds)
-        or implicitly (silently wrapping back past midnight with no ``>=24``
-        marker at all, e.g. ``23:58:00`` followed by ``00:10:00``).
+        """Split times into ``day_offset`` and seconds within the day.
 
-        How it works: within each trip (ordered by `stop_sequence`), the raw,
-        unbounded seconds value already encodes any explicit day count
-        (``50:10:00`` parses to 180600s, i.e. day_offset 2, without any
-        correction needed) and is therefore always monotonically
-        non-decreasing along an explicitly-encoded trip. What it can't encode
-        is an *implicit* wrap: a raw value that is smaller than the previous
-        stop's raw value, because the source feed reused `00:xx:xx`-style
-        clock time instead of continuing past `24:00:00`. Each such decrease
-        means exactly one more real day has passed, so a single cumulative
-        count of "did the raw value decrease versus the previous stop"
-        (`.cum_sum().over("trip_id")`, ordered by `stop_sequence`) gives the
-        exact number of *additional* days to add on top of whatever the raw
-        value already encoded explicitly -- one cheap, non-iterative pass,
-        correct for feeds that mix both styles across different trips (or
-        even rely on explicit encoding for part of a trip and implicit
-        wraparound for the rest), since explicitly-encoded stops simply never
-        trigger the decrease condition in the first place.
-
-        After this correction, `day_offset = corrected_seconds // 86400` and
-        `time_of_day = corrected_seconds % 86400` are exact. `arrival_time`/
-        `departure_time` are then reduced back to the 0-24h `time_of_day`
-        range (matching this codebase's existing "seconds within a day"
-        convention used throughout `Feed`), while `day_offset` is the new,
-        unbounded source of truth for which real calendar day a stop belongs
-        to (replacing the old single-bit `next_day` flag).
+        Handles both ``25:10:00`` notation and times that wrap past midnight.
 
         Args:
-            stop_times: LazyFrame with raw, unbounded-seconds `arrival_time`/
-                `departure_time` columns (as produced by `_read_stop_times`).
+            stop_times: Raw ``arrival_time``/``departure_time`` in seconds.
 
         Returns:
-            pl.LazyFrame: `stop_times` with `arrival_time`/`departure_time`
-            reduced to 0-24h seconds, plus new `day_offset` (Int64) and
-            `time_of_day` (Int64, == the new `departure_time`) columns, and
-            `next_day` kept (as `day_offset > 0`) for backward compatibility
-            with code that only needs a same-day/next-day boolean.
+            Frame with times below 24 h plus ``day_offset``, ``time_of_day`` and ``next_day``.
         """
         stop_times = stop_times.sort(["trip_id", "stop_sequence"])
 
@@ -691,9 +708,7 @@ class StopTimes(FrequenciesMixin):
         # falls on, whether the source feed used explicit `>=24:00:00` times
         # or silently wrapped past midnight. Reconstructing the absolute,
         # monotonically non-decreasing seconds value from the two is enough
-        # to compute travel time correctly, with no further decrease-detection
-        # needed here (that used to be this function's job, before
-        # `day_offset` existed).
+        # to compute travel time.
         stop_times = stop_times.sort(["trip_id", "stop_sequence"]).with_columns(
             (pl.col("departure_time") + pl.col("day_offset") * SECS_PER_DAY).alias(
                 "absolute_departure_time"
@@ -776,10 +791,10 @@ class StopTimes(FrequenciesMixin):
         )
 
         grouped = trip_sequences.group_by(
-            ["stop_ids", "shape_total_travel_time_rounded"]
+            ["stop_ids", "shape_total_travel_time_rounded"], maintain_order=True
         ).agg(
             [
-                pl.col("trip_id").unique().alias("trip_ids"),
+                pl.col("trip_id").unique().sort().alias("trip_ids"),
                 pl.col("stop_sequence").first(),
                 pl.col("trip_id").min().alias("shape_id"),
             ]
@@ -841,48 +856,7 @@ class StopTimes(FrequenciesMixin):
 
             return filtered_stop_times, None
 
-        if strict:
-            filtered_frequencies = self.frequencies.filter(
-                (pl.col("start_time") < end_secs) & (pl.col("end_time") > start_secs)
-            )
-
-            filtered_frequencies = filtered_frequencies.with_columns(
-                [
-                    pl.when(pl.col("end_time") > end_secs)
-                    .then(end_secs)
-                    .otherwise(pl.col("end_time"))
-                    .alias("end_time"),
-                    pl.when(pl.col("start_time") < start_secs)
-                    .then(start_secs)
-                    .otherwise(pl.col("start_time"))
-                    .alias("start_time"),
-                ]
-            )
-
-        else:
-            filtered_frequencies = self.frequencies.filter(
-                (pl.col("start_time") < end_secs) & (pl.col("end_time") > start_secs)
-            )
-
-            filtered_frequencies = filtered_frequencies.with_columns(
-                [
-                    pl.when(pl.col("end_time") > end_secs)
-                    .then(end_secs)
-                    .otherwise(pl.col("end_time"))
-                    .alias("end_time"),
-                    pl.when(
-                        (pl.col("start_time") - pl.col("shape_total_travel_time"))
-                        < (start_secs - pl.col("shape_total_travel_time"))
-                    )
-                    .then(
-                        pl.when((start_secs - pl.col("shape_total_travel_time")) < 0)
-                        .then(0)
-                        .otherwise(start_secs - pl.col("shape_total_travel_time"))
-                    )
-                    .otherwise(pl.col("start_time"))
-                    .alias("start_time"),
-                ]
-            )
+        filtered_frequencies = _clip_frequency_windows(strict, self, end_secs, start_secs)
 
         if strict:
             filtered_stop_times = pl.concat(

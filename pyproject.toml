@@ -7,9 +7,12 @@ authors = [
 description = "Handle GTFS files fast in python"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "EUPL-1.2"
 
 dependencies = [
     "geohierarchy @ git+https://github.com/CityScope/geohierarchy.git",
+    "pygeofeatures @ git+https://github.com/CityScope/pyGeoFeatures.git",
+    "fancymaps @ git+https://github.com/CityScope/fancymaps.git",
     "geopandas>=1.1.1",
     "geopy>=2.4.1",
     "numpy>=1.26.0",
@@ -60,7 +63,9 @@ docs = [
     "mkdocs>=1.6.0",
     "mkdocs-material>=9.5.0",
     "mkdocstrings[python]>=0.26.0",
-    "mkdocs-jupyter>=0.24.0",
+    "mkdocs-jupyter>=0.25",
+    "mkdocs-gen-files>=0.5",
+    "mkdocs-literate-nav>=0.6",
 ]
 
 [tool.pytest.ini_options]
@@ -68,17 +73,18 @@ testpaths = ["tests"]
 markers = [
     "slow: exercises the full real-world Sevilla feeds; skip with -m 'not slow' for a fast run",
     "network: hits a real external API; skip with -m 'not network' for a fully offline run",
+    "live: network test of a country downloader, run with PTLOS_LIVE_TESTS=1",
 ]
 
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["pyGTFSHandler*"]
 
 [tool.setuptools.package-data]
-pyGTFSHandler = ["maps/static/*.css", "maps/static/*.js", "downloaders/usa/revised_feeds.csv", "downloaders/usa/replace_ntd_ids.json"]
+pyGTFSHandler = ["maps/static/*.css", "maps/static/*.js", "downloaders/*/data/*.csv", "downloaders/*/data/*.json", "downloaders/*/data/*.geojson"]
 
 # the optional `rapids` extra (cuDF / cuGraph) is published on NVIDIA's own index only
 [[tool.uv.index]]

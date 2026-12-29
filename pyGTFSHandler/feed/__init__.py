@@ -1,55 +1,15 @@
-"""GTFS Feed Orchestration Module
+"""``Feed``: load a GTFS dataset into one schedule table and analyse it.
 
-This module provides the `Feed` class, which serves as the main entry point for
-loading, integrating, and analyzing a complete General Transit Feed Specification (GTFS) dataset.
-It orchestrates the loading and processing of individual GTFS files (`stops.txt`,
-`trips.txt`, `routes.txt`, `calendar.txt`, `stop_times.txt`, `shapes.txt`, etc.)
-by using dedicated model classes for each component.
+It loads stops, trips, routes, calendar, stop times and shapes into model classes, filters them (area,
+dates, times, route types, ids) and joins them into the LazyFrame ``self.lf``. Trips from
+``frequencies.txt`` are added to the trips, missing stop times are interpolated along the shape, and stop
+times after midnight carry a ``day_offset``. ``stop_id`` and ``route_id`` may repeat between GTFS
+folders; ``trip_id``, ``service_id`` and ``shape_id`` are made unique.
 
-What this file does:
--------------------
-The `Feed` class acts as a high-level container that:
-1.  **Loads Data**: Initializes and loads data from multiple GTFS files into
-    specialized objects (`Stops`, `Trips`, `Routes`, `Calendar`, `StopTimes`, `Shapes`).
-2.  **Applies Filters**: Allows for initial filtering of the entire feed based on
-    various criteria such as an Area of Interest (AOI), date ranges, time ranges, specific `service_ids`,
-    `trip_ids`, `stop_ids`, or `route_ids`.
-3.  **Integrates Components**: Joins the data from all individual components into a
-    single, unified Polars LazyFrame (`self.lf`). This master frame contains a
-    denormalized view of the schedule, linking stops, times, trips, routes,
-    and services.
-4.  **Handles Data Inconsistencies**:
-    -   It ensures that trips generated from `frequencies.txt` (especially those
-        crossing midnight) are correctly added to the main trips table.
-    -   It performs advanced, shape-based interpolation for stop times that
-        could not be fixed with simple methods, using distance-traveled data to
-        estimate arrival/departure times accurately.
-    -   For all trips and stops that happen after midnight the service_id will have "_night"
-        added starting in the first stop after midnight.
-5.  **Provides Analysis Methods**: Offers high-level methods for common GTFS
-    analyses, such as:
-    -   Calculating service intensity (number of trips x stops) over a date range.
-    -   Calculating the mean headway (headway) between services at stops.
-    -   Filtering the integrated data by specific date or time ranges.
-
-The final result is a powerful `Feed` object that holds a clean, integrated, and
-analysis-ready representation of the entire GTFS schedule.
-
-
-Columns that might have duplicates between gtfs files: stop_id, route_id
-Columns that autoresolve duplicates between gtfs files: trip_id, service_id, shape_id
-TODOs:
-- TODO when grouping by parent_station shape_direction should be the direction with the most remaining stops and the oposite for
-the direction with less remaining stops
-- TODO avoid performing non necesary checks at the begining. Do first all the filters and then the checks.
-- TODO check that all trips have a route and if not generate it.
-- TODO check that trips from stop_times have a trip in trips and same for stops
-- TODO add direction_id to routes based on shape direction per shape_id
-- TODO finish dealing with shape_id and shapes.txt
-- TODO If in a trip_id a stop_id is repeated divide it into 2 trip ids check if this is really needed
-- TODO Check service intensity results. Sometimes (Valdemoro, Madrid) there are strange peaks in the plot. 
-- TODO Computing speed if service passes to next day the first stops of the next day are needed. Otherwise there are trips with one stop as the rest happens the next day.
-- TODO What about services with different timezones?"""
+Known limits: platforms under one ``parent_station`` can get different directions; checks run before all
+filters are applied; a trip visiting a stop twice is not split; service intensity can show spikes in some
+feeds; speeds at the last stops before midnight can miss the next day's stops; agency timezones are ignored.
+"""
 from __future__ import annotations
 
 from ..models import StopTimes, Stops, Trips, Calendar, Routes, Shapes

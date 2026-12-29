@@ -1,0 +1,9 @@
+mkdocs>=1.6,<2
+mkdocs-material>=9.5,<10
+mkdocstrings[python]>=1.0,<2
+mkdocs-jupyter>=0.25,<1
+mkdocs-gen-files>=0.5,<1
+mkdocs-literate-nav>=0.6,<1
+# read by the API pages (re-exported functions)
+geohierarchy @ git+https://github.com/CityScope/geohierarchy.git
+pygeofeatures @ git+https://github.com/CityScope/pyGeoFeatures.git

@@ -1,47 +1,30 @@
 # -*- coding: utf-8 -*-
-"""Clients for downloading GTFS feeds from various public catalogs.
+"""Downloaders of GTFS feeds, all subclasses of ``downloaders.base.BaseGTFSDownloader``.
 
-Each submodule implements one GTFS source as a subclass of
-`downloaders.base.BaseGTFSDownloader`, sharing a uniform interface:
+Each takes an optional ``api_key`` (else its environment variable), has ``search_feeds()`` returning
+``GTFSFeedMetadata`` and ``download_feeds(feeds, download_folder, ...)``.
 
-- Construction takes an optional `api_key`, falling back to a
-  source-specific environment variable (e.g. `NAP_API_KEY`) when omitted.
-- `search_feeds(...)` returns a list of
-  `downloaders.utils.models.GTFSFeedMetadata`, normalizing whatever shape
-  that source's API returns feeds in.
-- `download_feeds(feeds, download_folder, ...)` downloads (and optionally
-  unzips) a list of `GTFSFeedMetadata`, via the shared implementation in
-  `downloaders.utils.download`.
+- ``mobility_database.MobilityDatabaseDownloader``: Mobility Database (https://mobilitydatabase.org).
+- ``mobility_database_catalog.MobilityDatabaseCatalog``: the same from its public file, without a key.
+- ``transitland.TransitLandDownloader``: Transitland (https://www.transit.land).
+- ``spain.NAPDownloader``: Spain's National Access Point (https://nap.transportes.gob.es).
+- ``downloaders.<country>``: other countries; coverage in pyCensus ``docs/countries/<country>.md``.
 
-Available downloaders:
-
-- `mobility_database.MobilityDatabaseDownloader`: the global Mobility
-  Database catalog (https://mobilitydatabase.org).
-- `mobility_database_catalog.MobilityDatabaseCatalog`: the same catalog read from its public
-  catalog file -- no account or API key.
-- `transitland.TransitLandDownloader`: the global Transitland catalog
-  (https://www.transit.land).
-- `spain.NAPDownloader`: Spain's National Access Point
-  (https://nap.transportes.gob.es), for country-specific sources that
-  aren't covered by the global catalogs above. Other countries would get
-  their own `downloaders/<country>/` package following the same pattern.
-
-Helpers shared by more than one downloader (AOI-to-bbox conversion,
-filename sanitization, the shared download loop, ...) live in
-`downloaders.utils`; helpers specific to a single country's source(s) live
-under that country's own package (e.g. `downloaders.spain.utils`).
+Shared helpers are in ``downloaders.utils``, country-specific ones in that country's package.
 """
 
-from . import spain
-from .base import BaseGTFSDownloader
-from .mobility_database import MobilityDatabaseDownloader
-from .mobility_database_catalog import MobilityDatabaseCatalog
-from .transitland import TransitLandDownloader
+import importlib
+import pkgutil
 
-__all__ = [
-    "BaseGTFSDownloader",
-    "MobilityDatabaseDownloader",
-    "MobilityDatabaseCatalog",
-    "TransitLandDownloader",
-    "spain",
-]
+#: the packages of the countries (and ``osm``) that are installed, each imported as ``downloaders.<country>``
+COUNTRIES = sorted(m.name for m in pkgutil.iter_modules(__path__) if m.ispkg and m.name != "utils")
+for _name in COUNTRIES:
+    importlib.import_module(f"{__name__}.{_name}")
+
+# after the countries: the catalogues share helpers with Spain's package
+from .base import BaseGTFSDownloader  # noqa: E402
+from .mobility_database import MobilityDatabaseDownloader  # noqa: E402
+from .mobility_database_catalog import MobilityDatabaseCatalog  # noqa: E402
+from .transitland import TransitLandDownloader  # noqa: E402
+
+__all__ = ["BaseGTFSDownloader", "MobilityDatabaseDownloader", "MobilityDatabaseCatalog", "TransitLandDownloader", *COUNTRIES]

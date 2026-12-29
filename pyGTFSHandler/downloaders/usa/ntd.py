@@ -1,28 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Downloader client for the US National Transit Database (NTD) GTFS registry.
+"""Client for the US National Transit Database GTFS weblinks.
 
-The Federal Transit Administration's NTD publishes a "General Transit Feed
-Specification Weblinks" dataset (Socrata dataset id `2u7n-ub22`, hosted on
-https://data.transportation.gov, itself the data portal for
-https://www.transit.dot.gov/ntd) listing one GTFS weblink per reporting
-transit agency/mode/service-type combination for all US fixed-route modes
-FTA requires GTFS for. It's queried through Socrata's SODA API (SODA3 here,
-since the dataset's endpoint is `api/v3/views/<id>/query.json`), which pages
-results in blocks of up to 1,000 rows via `$offset`/`$limit` (SODA2-style
-query params also work against the v3 endpoint and are simpler than SoQL, so
-that's what `NTDDownloader` uses).
-
-`NTDDownloader.search_feeds` returns one `GTFSFeedMetadata` per NTD row
-(after dropping rows with no weblink or that are `waived`), with the row's
-`mode_name`/`state`/`ntd_id`/etc. kept in `GTFSFeedMetadata.raw["ntd"]` for
-downstream use — in particular `NTD_MODE_TO_SCORING_MODE`, which maps NTD's
-15 `mode_name` values onto this project's 3 scoring modes (bus/tram/rail),
-per the mapping agreed with the project owner.
-
-`check_feed_links` is a separate validation pass (not part of
-`search_feeds`) that HEAD/GETs every candidate weblink and reports which
-ones actually resolve to a fetchable file, since NTD only guarantees the
-weblink was valid whenever FTA last validated it, not that it still is.
+Socrata dataset ``2u7n-ub22`` on https://data.transportation.gov, one link per agency, mode and service
+type, paged by ``$offset``/``$limit`` (up to 1,000 rows). ``search_feeds`` returns one ``GTFSFeedMetadata``
+per row with a link that is not waived, keeping the row in ``raw["ntd"]``; ``NTD_MODE_TO_SCORING_MODE`` maps
+the 15 ``mode_name`` values to bus, tram and rail. ``check_feed_links`` tests which links still download.
 """
 
 import logging
@@ -223,32 +205,16 @@ class NTDDownloader(BaseGTFSDownloader):
         overwrite: bool = False,
         unzip: bool = True,
     ) -> List[str]:
-        """Download NTD feeds, deduping shared URLs and applying BRT overrides.
-
-        Several NTD rows commonly share one `download_url` (one agency's
-        single GTFS feed reported once per fixed-route mode it operates),
-        so this dedupes by URL before downloading -- each unique feed is
-        fetched once, not once per NTD row pointing at it -- then, for
-        every feed whose NTD rows include "Bus Rapid Transit", applies
-        `apply_brt_overrides_for_feed` to the downloaded copy (never the
-        upstream ZIP/source).
+        """Download NTD feeds once per URL and apply BRT route types.
 
         Args:
-            feeds: Feeds to download, as returned by `search_feeds()`.
-            download_folder: Directory to store (and, if `unzip`,
-                extract) the downloaded feeds into.
-            overwrite: If True, re-download and replace files that
-                already exist on disk.
-            unzip: If True, extract each ZIP after downloading and delete
-                the ZIP file. BRT overrides require this (they rewrite
-                `routes.txt` inside the extracted folder), so a BRT feed
-                downloaded with `unzip=False` is left un-overridden with
-                a warning.
+            feeds: Feeds from ``search_feeds``.
+            download_folder: Destination folder.
+            overwrite: Download again if present.
+            unzip: Extract the zips; BRT changes need this.
 
         Returns:
-            Absolute paths to the downloaded feeds, one per entry in
-            `feeds` (feeds sharing a URL with an earlier entry get that
-            entry's path; skipped feeds are simply absent).
+            Paths of the feeds in the order of ``feeds``, skipped ones absent.
         """
         first_feed_by_url: Dict[str, GTFSFeedMetadata] = {}
         rows_by_url: Dict[str, List[Dict[str, object]]] = {}

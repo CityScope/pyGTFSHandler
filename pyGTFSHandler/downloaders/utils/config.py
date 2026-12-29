@@ -1,25 +1,16 @@
 # -*- coding: utf-8 -*-
-"""Resolving API keys without ever hardcoding them in the package.
+"""API keys, never stored in the package.
 
-Every downloader needs a secret (API key or refresh token) to talk to its
-source. `BaseGTFSDownloader.__init__` resolves that secret through
-`get_api_key`, trying each of the following in order and using the first
-one found:
+``get_api_key`` takes the first of:
 
-1. The `api_key` argument passed explicitly to the downloader's
-   constructor -- the normal way for a user to supply a key at runtime
-   without touching any file in this package.
-2. The source-specific environment variable named by the downloader's
-   `API_KEY_ENV_VAR` (e.g. `NAP_API_KEY`).
-3. The keys file: one standard place for every key of every package of the project,
-   `~/.config/ptlos/api_keys.json` (a JSON object `{"<source name>": "<key>"}`, outside every repository so it can never be
-   committed), or the file named by `API_KEYS_FILE` (or `PYGTFSHANDLER_API_KEYS_FILE`). Older locations (`api_keys.json` in
-   the pyGTFSHandler folder, the working directory or its parents, `~/.pygtfshandler/api_keys.json`) are still read.
-   `api_keys.example.json` lists the key names.
+1. The ``api_key`` argument.
+2. The downloader's environment variable ``API_KEY_ENV_VAR``.
+3. The keys file ``~/.config/ptlos/api_keys.json`` (``{"<source>": "<key>"}``, outside every repository), or
+   the file named by ``API_KEYS_FILE`` / ``PYGTFSHANDLER_API_KEYS_FILE``; ``api_keys.json`` in the package
+   folder, the working directory or its parents, and ``~/.pygtfshandler/`` are read too.
+   ``api_keys.example.json`` lists the names.
 
-None of these are required -- a downloader with no key available simply
-gets `None` back, and raises its own `ValueError` if the source requires
-one.
+Without a key it returns None; sources that need one raise ``ValueError``.
 """
 
 import json
@@ -70,12 +61,12 @@ def save_api_key(name: str, key: str, path: Optional[Path] = None) -> Path:
 
 CONFIG_FILE_ENV_VAR = "PYGTFSHANDLER_API_KEYS_FILE"
 DEFAULT_CONFIG_PATH = Path.home() / ".pygtfshandler" / "api_keys.json"
-PACKAGE_KEYS_PATH = Path(__file__).resolve().parents[3] / "api_keys.json"   # older location: the pyGTFSHandler folder
+PACKAGE_KEYS_PATH = Path(__file__).resolve().parents[3] / "api_keys.json"   # the pyGTFSHandler folder
 
 
 def _candidate_config_paths() -> list:
     """Keys files, highest priority first: `API_KEYS_FILE`, `PYGTFSHANDLER_API_KEYS_FILE`, `~/.config/ptlos/api_keys.json`,
-    then pyGTFSHandler's older locations (the package folder, the working directory and its parents,
+    then (the package folder, the working directory and its parents,
     `~/.pygtfshandler/api_keys.json`)."""
     paths = [Path(v) for v in (os.getenv(SHARED_FILE_ENV_VAR), os.getenv(CONFIG_FILE_ENV_VAR)) if v]
     return paths + [STANDARD_PATH, PACKAGE_KEYS_PATH, *(d / "api_keys.json" for d in (Path.cwd(), *Path.cwd().parents)), DEFAULT_CONFIG_PATH]

@@ -1,7 +1,6 @@
 """Tests for loading multiple raw GTFS feeds together through `Feed`.
 
-This covers the hazard called out during plan review: `Feed(gtfs_dirs=[...])`
-already accepts multiple feed paths, and IDs (`stop_id`, `trip_id`,
+`Feed(gtfs_dirs=[...])` accepts multiple feed paths, and IDs (`stop_id`, `trip_id`,
 `route_id`, `service_id`) can collide across feeds while referring to
 genuinely different real-world entities, or can be the same ID because the
 two feeds really do share that entity (e.g. successive weekly publications

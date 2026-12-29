@@ -1,29 +1,9 @@
 # -*- coding: utf-8 -*-
-"""GTFS calendar.txt/calendar_dates.txt handling: which services are active
-on a given date or date range.
+"""calendar.txt and calendar_dates.txt: which services run on a date.
 
-Why this module exists and how it's organized:
------------------------------------------------
-`calendar.txt` (weekday-pattern + date-range rows) and `calendar_dates.txt`
-(single-date add/remove exceptions) are both parsed and kept *exactly as the
-GTFS feed authored them* -- no row duplication, no date shifting. This is a
-deliberate change from an earlier version of this module, which used to
-duplicate every row as a `"_night"`-suffixed variant shifted +1 day, to
-approximate multi-day/overnight trips. That approach only ever supported a
-single day of offset and doubled every service regardless of whether it
-ever ran past midnight.
-
-The correct handling of overnight/multi-day trips instead lives in
-`models/stop_times.py`'s `day_offset` column: a stop_time's *real* calendar
-date is `service_date + day_offset`, resolved at query time (see
-`Feed._filter_by_date`/`Feed._filter_by_date_range` in `feed_filtering.py`)
-by checking, for each `day_offset` value present in the data, whether the
-service is active on `queried_date - day_offset`. This module itself only
-needs to answer "which services are active on date X" -- it has no
-awareness of `day_offset` at all, and `filter_by_date_type` is written so a
-caller (`Feed`) can request weekday/weekend/holiday classification against
-a date *other than* the row's own nominal date, which is exactly what's
-needed to classify an offset-shifted stop_time's real date correctly.
+Rows are kept as written. Overnight trips are handled by ``day_offset`` in ``models/stop_times.py``: a stop
+time's date is ``service_date + day_offset``, so ``Feed`` checks the service on
+``queried_date - day_offset``. ``filter_by_date_type`` can classify a date other than the row's own for this.
 """
 
 from datetime import datetime, timedelta, date
@@ -39,6 +19,87 @@ from ..utils import geocoding
 from typing import Union, Optional, List
 from pathlib import Path
 import warnings
+
+def _weekly_services(self: 'Calendar', start_date: datetime | date | None, end_date: datetime | date | None, date_info: dict) -> dict:
+    """Services per date from the weekly calendar."""
+    if self.lf is not None:
+        start_int = date_parsing.datetime_to_days_since_epoch(start_date)
+        end_int = date_parsing.datetime_to_days_since_epoch(end_date)
+
+        calendar_df = (
+            self.lf.select(
+                [
+                    "service_id",
+                    "start_date",
+                    "end_date",
+                    "monday",
+                    "tuesday",
+                    "wednesday",
+                    "thursday",
+                    "friday",
+                    "saturday",
+                    "sunday",
+                ]
+            )
+            .filter(
+                (pl.col("start_date") <= end_int)
+                & (pl.col("end_date") >= start_int)
+            )
+            .collect()
+        )
+
+        # Initialize date to services mapping based on weekday
+        date_service_map = {
+            entry["date"]: {
+                "weekday": entry["weekday"],
+                "services": set(
+                    calendar_df.filter(
+                        (pl.col("start_date") <= entry["date_int"])
+                        & (pl.col("end_date") >= entry["date_int"]) 
+                        & (pl.col(entry["weekday"]) == 1)
+                    )["service_id"].to_list()
+                ),
+            }
+            for entry in date_info
+        }
+    else:
+        # Initialize date to services mapping based on weekday
+        date_service_map = {
+            entry["date"]: {
+                "weekday": entry["weekday"],
+                "services": set(),
+            }
+            for entry in date_info
+        }
+    return date_service_map
+
+
+def _apply_service_exceptions(self: 'Calendar', start_date: datetime | date | None, end_date: datetime | date | None, date_service_map: dict) -> None:
+    """Add and remove services as ``calendar_dates`` says."""
+    # Apply exceptions from calendar_dates.txt
+    if self.exceptions_lf is not None:
+        start_int = date_parsing.datetime_to_days_since_epoch(start_date)
+        end_int = date_parsing.datetime_to_days_since_epoch(end_date)
+
+        calendar_dates_df = (
+            self.exceptions_lf.select(["date", "service_id", "exception_type"])
+            .filter((pl.col("date") >= start_int) & (pl.col("date") <= end_int))
+            .collect()
+        )
+
+        for row in calendar_dates_df.iter_rows(named=True):
+            date_str = (date_parsing.EPOCH + timedelta(days=row["date"])).isoformat()
+            service_id = row["service_id"]
+            exception = row["exception_type"]
+
+            if date_str not in date_service_map:
+                date_service_map[date_str] = {"weekday": None, "services": set()}
+
+            if exception == 1:
+                date_service_map[date_str]["services"].add(service_id)
+            elif exception == 2:
+                date_service_map[date_str]["services"].discard(service_id)
+
 
 class Calendar:
     """Represents `calendar.txt` + `calendar_dates.txt` for one or more GTFS feeds.
@@ -100,7 +161,7 @@ class Calendar:
         service_ids: Optional[List[str]] | None = None,
         check_files:bool=False,
         min_file_id: int=0,
-        collision_registry=None,
+        collision_registry: dict | None = None,
     ) -> None:
         """
         A class to manage GTFS calendar data, allowing filtering of active services
@@ -168,8 +229,8 @@ class Calendar:
                     .select("service_ids")
                     .rename({"service_ids": "service_id"})
                     .explode("service_id")
-                    .drop_nulls("service_id")   # a day without any service explodes to null; `unique()` order is random, so a null used to
-                    .unique()                   # land first at random and wipe every service id ("No trips found in time range")
+                    .drop_nulls("service_id")   # a day without service explodes to null; `unique()` order is random, so the null
+                    .unique()                   # could come first and hide every service id
                     .sort("service_id")
                 )
                 self.service_ids = service_ids_df["service_id"].to_list()
@@ -530,79 +591,9 @@ class Calendar:
             ]
         }
 
-        if self.lf is not None:
-            start_int = date_parsing.datetime_to_days_since_epoch(start_date)
-            end_int = date_parsing.datetime_to_days_since_epoch(end_date)
+        date_service_map = _weekly_services(self, start_date, end_date, date_info)
 
-            calendar_df = (
-                self.lf.select(
-                    [
-                        "service_id",
-                        "start_date",
-                        "end_date",
-                        "monday",
-                        "tuesday",
-                        "wednesday",
-                        "thursday",
-                        "friday",
-                        "saturday",
-                        "sunday",
-                    ]
-                )
-                .filter(
-                    (pl.col("start_date") <= end_int)
-                    & (pl.col("end_date") >= start_int)
-                )
-                .collect()
-            )
-
-            # Initialize date to services mapping based on weekday
-            date_service_map = {
-                entry["date"]: {
-                    "weekday": entry["weekday"],
-                    "services": set(
-                        calendar_df.filter(
-                            (pl.col("start_date") <= entry["date_int"])
-                            & (pl.col("end_date") >= entry["date_int"]) 
-                            & (pl.col(entry["weekday"]) == 1)
-                        )["service_id"].to_list()
-                    ),
-                }
-                for entry in date_info
-            }
-        else:
-            # Initialize date to services mapping based on weekday
-            date_service_map = {
-                entry["date"]: {
-                    "weekday": entry["weekday"],
-                    "services": set(),
-                }
-                for entry in date_info
-            }
-
-        # Apply exceptions from calendar_dates.txt
-        if self.exceptions_lf is not None:
-            start_int = date_parsing.datetime_to_days_since_epoch(start_date)
-            end_int = date_parsing.datetime_to_days_since_epoch(end_date)
-
-            calendar_dates_df = (
-                self.exceptions_lf.select(["date", "service_id", "exception_type"])
-                .filter((pl.col("date") >= start_int) & (pl.col("date") <= end_int))
-                .collect()
-            )
-
-            for row in calendar_dates_df.iter_rows(named=True):
-                date_str = (date_parsing.EPOCH + timedelta(days=row["date"])).isoformat()
-                service_id = row["service_id"]
-                exception = row["exception_type"]
-
-                if date_str not in date_service_map:
-                    date_service_map[date_str] = {"weekday": None, "services": set()}
-
-                if exception == 1:
-                    date_service_map[date_str]["services"].add(service_id)
-                elif exception == 2:
-                    date_service_map[date_str]["services"].discard(service_id)
+        _apply_service_exceptions(self, start_date, end_date, date_service_map)
 
         # Prepare final DataFrame output
         result = pl.DataFrame(
@@ -651,32 +642,16 @@ class Calendar:
         lon: float | None,
         lat: float | None,
     ) -> pl.DataFrame:
-        """Filters a per-date DataFrame down to rows matching `date_type`.
-
-        Extracted out of `get_services_in_date_range` so `Feed` can reuse the
-        exact same weekday/weekend/holiday classification logic against a
-        *different* date column than the one the row was originally computed
-        for. This matters for multi-day trips: a stop_time's real calendar
-        date is `service_date + day_offset`, which can fall on a different
-        weekday (or even cross into a holiday) than its nominal service_date.
-        `Feed._filter_by_date_range` calls this with `result["date"]`/
-        `result["weekday"]` already replaced by the *offset-adjusted* real
-        date before requesting a "weekend"/"holiday"/etc. classification, so
-        the classification is always evaluated against the day a stop_time
-        actually, physically happens on.
+        """Keep the dates matching every ``date_type``.
 
         Args:
-            result: DataFrame with at least `date` (pl.Date) and `weekday`
-                (lowercase weekday name) columns, one row per calendar date.
-            date_type: One or more of `VALID_DATE_TYPES`.
-            lon: Longitude used to resolve the country/subdivision for
-                holiday lookups (only needed if `date_type` requests
-                holiday-aware filtering).
-            lat: Latitude, see `lon`.
+            result: Frame with ``date`` and ``weekday``.
+            date_type: One or more of ``VALID_DATE_TYPES``.
+            lon: Longitude for holiday lookup.
+            lat: Latitude for holiday lookup.
 
         Returns:
-            pl.DataFrame: `result` filtered to rows matching every requested
-            `date_type` (AND semantics across multiple values).
+            The filtered frame.
         """
         if isinstance(date_type, str):
             date_type = [date_type]
@@ -744,7 +719,7 @@ class Calendar:
 
         return result
 
-    def add_holidays_and_weekends(self, data, lon: float, lat: float, needs_holiday: bool = True):
+    def add_holidays_and_weekends(self, data: pl.DataFrame | pl.LazyFrame, lon: float, lat: float, needs_holiday: bool = True) -> pl.DataFrame | pl.LazyFrame:
         """Adds `weekend` (always, purely from `weekday`, no network) and,
         when `needs_holiday` is True, `holiday` (requires an external
         country/subdivision lookup + holiday-calendar fetch via `utils`).
