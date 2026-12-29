@@ -33,18 +33,69 @@ Each feed places a stop on its own point: stations with stops of two feeds withi
 
 Applied when one service day is chosen (`start_date == end_date` with `dedupe_trips`, or `feed.dedupe_trips_for_day(day)`) and `resolve_feed_conflicts=True`.
 
-### One service or two companies
+### Duplicate or competitor
 
-The agency name does not tell: an authority and its operator are two names for one bus, and two companies can share every stop. Two agencies of different feeds are compared over all the patterns they share. They publish **one service** if any of these holds:
+Two agencies of different feeds can call at the same stops because both publish **one service** (an authority and its operator), or because they **compete** (two high-speed railways). Most are one service, so in doubt they are duplicates.
 
-| Evidence | Share of trips |
+1. **Proof.** They are one service on every pattern they share if any of these holds:
+
+    | Proof | Limit |
+    |---|---|
+    | two names with the same phone, mail or web site, which no other agency of either feed gives | |
+    | departures in the same minute from the first common station | ≥ 50 % of the shorter timetable |
+    | same line number (`L-191` = `0191`) | ≥ 50 % of trips |
+    | same agency name, and same line name or none | ≥ 50 % of trips |
+
+2. **Same route.** Without proof, only routes that both run whole are compared (each has 90 % of the stations of the other). A line inside a longer one is another line: both stay.
+3. **Competition.** They compete on a route only if every condition of its column holds. Else they are one service, also when the timetables differ: one of them can be out of date.
+
+    | Condition | Local: up to 50 km | Regional: 50 to 100 km | National: over 100 km |
+    |---|---|---|---|
+    | can compete | never | yes | yes |
+    | the law of the country allows it (`may_compete`) | | yes, or no law given | yes, or no law given |
+    | departures in the same minute | | none | none |
+    | in common in agency name, line numbers, contacts, agency ids, route ids | | nothing | nothing |
+    | sources | | both known to be private | not both public |
+    | agency ids | | both given and different | can be missing |
+    | travel times between stations | | differ by more than 1 minute | differ by more than 1 minute, or both give route ids and they differ |
+
+| Term | Meaning |
 |---|---|
-| a whole route of 8 stations or more that the other also runs (90 % of the stations, both ways) | ≥ 50 % |
-| the lines have the same number (`L-191` = `0191`) | ≥ 50 % |
-| a trip of the other is at 90 % of the stations within 2 minutes | ≥ 50 %, or ≥ 10 % of the trips with 5 stations or more |
-| same agency name, and same line name or none | ≥ 50 % |
+| Length | diagonal of the box around all stops of the route, also outside the loaded area; the longer of both |
+| Same minute | the timetables are paired one to one, a minute either way; on routes of 2 stations or more. Only the first station: authorities and operators estimate the later times differently |
+| Travel times | usual time from the first common station to each of the others |
+| Public source | words of the agency or publisher name (authority, consortium, council, ...), a government site, or a contact that 3 agencies or more of the feed give |
+| Private source | the legal form of a company in the agency name (S.A., Ltd, GmbH, ...). Neither: unknown |
+| Ids | equal ids of fewer than 3 characters say nothing: "1" is in every feed |
 
-The first needs no names and no times: companies compete between a few stations, not at every stop of a long line. Otherwise they compete and both stay (two high-speed railways, two coach companies between two cities). Limit: where the law lets two bus companies run the same long urban line, they are taken as one; `resolve_feed_conflicts=False` keeps both. `feed.agency_pairs` lists the shares and the result (`one`).
+| Example | Result |
+|---|---|
+| authority and operator, 92 % of departures in the same minute, other travel times | one service (proof) |
+| operator under two names, one timetable moved by some minutes, 4 km | one service (local) |
+| two private coach companies, 80 km, other names, ids and travel times, no common departure | compete |
+| the same, but one agency has no id | one service |
+| two high-speed railways, 600 km, other names and route ids, no common departure | compete |
+
+What is removed next are single trips, never a whole feed: each trip of the duplicate is paired with one trip that stays.
+
+Where the law gives most services to one operator, `may_compete` names the routes that can have competitors. All others are never competitors.
+
+```python
+def may_compete(folder):          # of each feed: the route_ids that may have competitors
+    facts = route_facts(folder)   # pyGTFSHandler.utils.feed_metadata: route_id, route_type, kmh, lon, lat
+    return facts.filter(pl.col("kmh") >= 100)["route_id"].to_list()
+
+Feed(folders, start_date=day, end_date=day, may_compete=may_compete)
+```
+
+```python
+feed = Feed(folders, start_date=day, end_date=day)
+feed.agency_pairs      # evidence; one: proved, patterns: taken as one service, competing: patterns where they compete
+feed.feed_conflicts    # compared feeds, trips kept and removed
+
+Feed(folders, ..., known_agencies={("Agency A", "Agency B"): False})   # they compete (True: one service)
+Feed(folders, ..., resolve_feed_conflicts=False)                       # keep every trip of every feed
+```
 
 ### Which feed
 

@@ -15,11 +15,12 @@ Filters of `Feed(...)`: `aoi`, `start_date`, `end_date`, `start_time`, `end_time
 
 | Need | Use |
 |---|---|
-| same line in several feeds | `resolve_feed_conflicts` (default on); compared in `feed.feed_conflicts` |
+| one service in several feeds, counted once | `resolve_feed_conflicts` (default on, when one service day is loaded); compared in `feed.feed_conflicts` |
+| duplicate or competitor | `feed.agency_pairs`; your own answer: `known_agencies={("A", "B"): False}`; the law of a country: `may_compete=function` |
 | day of one feed | `service_day.own_day` |
 | feeds that can share a day | `feed_groups.feed_groups` |
 
-Rules: [stop patterns and feeds](../theory/stop-patterns.md).
+In doubt two agencies on one route are duplicates; local services never compete, regional and national ones only if nothing links them. Rules and examples: [duplicate or competitor](../theory/stop-patterns.md#duplicate-or-competitor).
 
 ## Map
 

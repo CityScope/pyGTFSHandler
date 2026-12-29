@@ -3,6 +3,8 @@ title: pyGTFSHandler
 headline: "GTFS timetables, fast"
 lead: "Load feeds with Polars; get headways, speeds and directions at stops and edges."
 start: getting-started/installation/
+examples: examples/
+art: "Transit lines of Cambridge with stops sized by frequency"
 steps:
   - title: Download
     text: "Feeds of an area from public catalogs."

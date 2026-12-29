@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from ..representative_date import select_representative_date
+from collections.abc import Callable, Collection
 from pathlib import Path
 from datetime import datetime, time, date
 from typing import Optional, Union, List
@@ -56,6 +57,8 @@ class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysis
         same_stop_distance: float = 3.0,
         dedupe_trips: bool = True,
         resolve_feed_conflicts: bool = True,
+        known_agencies: Optional[dict[tuple[str, str], bool]] = None,
+        may_compete: Optional[Callable[[str], Collection[str]]] = None,
     ) -> None:
         """Load, filter and join GTFS folders or zips into ``self.lf``.
 
@@ -78,6 +81,10 @@ class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysis
             dedupe_trips: Remove repeated trips of a service day (at load if one day, else in ``dedupe_trips_for_day``).
             resolve_feed_conflicts: On a service day, keep each stop pattern published by several feeds only in the feeds with most service
                 (at the same moment as ``dedupe_trips``); the comparison is in ``feed_conflicts``.
+            known_agencies: ``{(agency, agency): one service or not}`` where the user knows it; the other pairs are decided from timetables, metadata and route length
+                (``utils.one_service``; result in ``agency_pairs``).
+            may_compete: Function from a feed folder to the ids of its routes that may have competitors, for the law of a country (``utils.feed_metadata.route_facts``
+                helps to write one). The other routes never compete, unless ``known_agencies`` says so. None: every route may.
             same_stop_distance: Stops closer than this many metres share one ``stop_id``; 0 disables.
             load_shapes: Use ``shapes.txt``; False uses straight lines between stops.
 
@@ -109,6 +116,8 @@ class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysis
         self._assign_stop_patterns()
         self.trip_dedupe_report = {}
         self.feed_conflicts = None
+        self.day_trips = None      # feed, trip_id, kept: the trips of the service day, once repeated ones are removed
+        self.known_agencies, self.may_compete = known_agencies, may_compete
         self._resolve_feed_conflicts = resolve_feed_conflicts and len(self.gtfs_dir) > 1
         self._dedupe_on_day_selection = dedupe_trips
         if dedupe_trips and start_date is not None and end_date is not None and \
@@ -145,6 +154,22 @@ class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysis
         self._dedupe_trips_for_day(day, rebuild=True)
         return self.trip_dedupe_report
 
+    def drop_trips(self, trip_ids: Collection[str]) -> None:
+        """Leaves trips out of the feed.
+
+        Args:
+            trip_ids: Ids of the trips, as in ``trips``.
+        """
+        self._drop_trips(trip_ids)
+        self.lf = self.build_lf(self.calendar, self.routes, self.shapes, self.stop_times, self.stops, self.trips, self.trip_shape_ids_lf)
+
+    def _drop_trips(self, trip_ids: Collection[str]) -> None:
+        stay = ~pl.col("trip_id").is_in(list(trip_ids))
+        self.trips.lf = self.trips.lf.filter(stay)
+        self.stop_times.lf = self.stop_times.lf.filter(stay)
+        if self.stop_times.frequencies is not None:
+            self.stop_times.frequencies = self.stop_times.frequencies.filter(stay)
+
     def _dedupe_trips_for_day(self, day, rebuild: bool) -> None:
         from ..utils.trip_dedupe import dedupe_trips as _dedupe
 
@@ -155,6 +180,7 @@ class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysis
         services = self.calendar.get_services_in_date(day)
         if not services:
             return
+        ran = self.trips.lf.filter(pl.col("service_id").is_in(list(services))).select("trip_id", "file_id").collect()
         lost = self._drop_feed_conflicts(day) if self._resolve_feed_conflicts else set()
         on_day = self.trips.lf.filter(pl.col("service_id").is_in(list(services)))
         ids = on_day.select("trip_id").collect()["trip_id"].to_list()
@@ -171,6 +197,9 @@ class Feed(_FeedLoadingMixin, FeedPatternMixin, FeedFilteringMixin, FeedAnalysis
         if f is not None:
             self.stop_times.frequencies = pl.concat([other_f, f]) if other_f is not None else f
         self.trip_dedupe_report = rep
+        folders = {i: Path(d).name for i, d in enumerate(self.gtfs_dir)}
+        self.day_trips = ran.select(pl.col("file_id").cast(pl.Int64).replace_strict(folders, return_dtype=pl.Utf8).alias("feed"), pl.col("trip_id").cast(pl.Utf8).str.replace(r"_file_\d+$", ""),
+                                    (~pl.col("trip_id").is_in(list(gone | lost))).alias("kept"))
         self._deduped_day = day
         if rebuild and (gone or lost):
             self.lf = self.build_lf(self.calendar, self.routes, self.shapes, self.stop_times, self.stops, self.trips, self.trip_shape_ids_lf)

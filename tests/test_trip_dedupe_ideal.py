@@ -28,7 +28,7 @@ def _feed(tmp_path, *, copies=(), headway=600, base=True):
     """Base service: R1 every `headway` s from 06:00 to 10:00 (service WK). `copies`: names of republications to add."""
     routes, trips, times, freqs, cal = [], [], [], [], [{"service_id": "WK", **WEEK, "start_date": "20240101", "end_date": "20241231"}]
     def route(rid):
-        routes.append({"route_id": rid, "route_short_name": rid, "route_long_name": rid, "route_type": 3})
+        routes.append({"route_id": rid, "route_short_name": "R1", "route_long_name": rid, "route_type": 3})     # one line, published again
     def service(sid):
         cal.append({"service_id": sid, **WEEK, "start_date": "20240101", "end_date": "20241231"})
     if base:

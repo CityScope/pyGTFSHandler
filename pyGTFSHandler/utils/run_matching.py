@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .one_service import covers
+from .departures import covers
 
 
 def _gaps(xs: Sequence[dict], ys: Sequence[dict], near: dict) -> np.ndarray:
@@ -22,14 +22,14 @@ def _gaps(xs: Sequence[dict], ys: Sequence[dict], near: dict) -> np.ndarray:
     return np.full((len(xs), len(ys)), np.inf)
 
 
-def _pair(xs: list, ys: list, runs: dict, near: dict) -> list[tuple]:
+def _pair(xs: list, ys: list, runs: dict, near: dict, within: float) -> list[tuple]:
     """Pairs ``(x, y)`` nearest in time, each run once."""
     x, y = [runs[i] for i in xs], [runs[i] for i in ys]
     gap = _gaps(x, y, near)
     used_x, used_y, out = set(), set(), []
     for k in np.argsort(gap, axis=None, kind="stable"):
         i, j = divmod(int(k), len(ys))
-        if i not in used_x and j not in used_y and np.isfinite(gap[i, j]):
+        if i not in used_x and j not in used_y and gap[i, j] <= within and np.isfinite(gap[i, j]):
             used_x.add(i)
             used_y.add(j)
             out.append((xs[i], ys[j]))
@@ -38,7 +38,7 @@ def _pair(xs: list, ys: list, runs: dict, near: dict) -> list[tuple]:
     return out
 
 
-def removed_runs(lost: Sequence[str], kept: Sequence[str], runs: dict[str, dict], near: dict[str, list], same: float) -> list[str]:
+def removed_runs(lost: Sequence[str], kept: Sequence[str], runs: dict[str, dict], near: dict[str, list], same: float, within: float = np.inf) -> list[str]:
     """The runs to remove in one direction of a pattern.
 
     Args:
@@ -47,6 +47,7 @@ def removed_runs(lost: Sequence[str], kept: Sequence[str], runs: dict[str, dict]
         runs: ``{trip: {station: time (s)}}``, stations in order.
         near: ``{station: stations taken as the same one}``.
         same: Part of the stations of a run that its pair must have.
+        within: Largest time between the two runs of a pair (s).
 
     Returns:
         The trip ids.
@@ -64,7 +65,7 @@ def removed_runs(lost: Sequence[str], kept: Sequence[str], runs: dict[str, dict]
             for b in sorted(fits, key=lambda s: (abs(len(s) - len(a)), sorted(s))):
                 if not left[a] or not free[b]:
                     continue
-                for x, y in _pair(left[a], free[b], runs, near):
+                for x, y in _pair(left[a], free[b], runs, near, within):
                     left[a].remove(x)
                     free[b].remove(y)
                     gone.append(x if kept_is_longer else y)

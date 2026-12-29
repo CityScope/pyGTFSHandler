@@ -4,11 +4,14 @@
 Two trips are the same service when they call at the same sequence of PARENT STATIONS (consecutive repeats collapsed; a stop without a
 parent counts as its own station) on at least one common day, and their times coincide:
 
-- a scheduled trip whose first departure falls inside a frequency window of another trip with that sequence is covered by the
+- a scheduled trip whose first departure falls inside a frequency window of another trip of the same line with that sequence is covered by the
   frequency: the scheduled trip is deleted (even if no timetable row matches exactly);
-- two overlapping frequency windows of such trips are joined into ONE window (earliest start, latest end; the headway of the longer
+- two overlapping frequency windows of such trips of one line are joined into ONE window (earliest start, latest end; the headway of the longer
   window) kept on the trip with the smallest id, and the other trip's window is removed;
 - two scheduled trips whose first departures differ by at most `nonfreq_tolerance_s` seconds: the later id is deleted.
+
+Two lines are the same when they have the same short name, or the same ``route_id`` where a route has no name: lines that share all
+stops inside the loaded area are still two services.
 
 With `single_day=True` (the frames hold only the trips of one selected service day) the service check is skipped altogether.
 Otherwise both trips must have the SAME `service_id` (ignoring the loader's ``_file_<n>`` suffix) and that service must run on a common day
@@ -143,11 +146,11 @@ class ServiceDays:
 def _join_frequency_windows(entries: list[dict], info: dict, svc: dict, report: dict) -> dict:
     """Join overlapping frequency windows of identical trips."""
     # 1. overlapping frequency windows of one parent-station sequence -> one window
-    by_sig: Dict[str, List[dict]] = {}
+    by_sig: Dict[tuple, List[dict]] = {}
     for e in entries:
         i = info.get(e["trip_id"])
         if i is not None:
-            by_sig.setdefault(i["sig"], []).append(e)
+            by_sig.setdefault((i["sig"], i.get("line")), []).append(e)
     for group in by_sig.values():
         if len(group) < 2:
             continue
@@ -205,12 +208,14 @@ def dedupe_trips(
         exceptions: Calendar dates.
         nonfreq_tolerance_s: Departures closer than this are the same trip.
         single_day: Every trip runs on one selected day (service ids are not compared).
-        routes: Routes (the mode is part of the key).
+        routes: Routes: the mode is part of the key, and frequencies are joined within a line only.
     """
     report = {"scheduled_in_frequency": 0, "frequencies_joined": 0, "scheduled_repeated": 0}
     t = trips.select("trip_id", "service_id", *(["route_id"] if routes is not None else [])).unique("trip_id").collect()
     if routes is not None:   # a bus and a train with the same stops and times are not one service: the mode (route_type) is part of the key
-        t = t.join(routes.select("route_id", "route_type").unique("route_id").collect(), on="route_id", how="left").drop("route_id")
+        name = pl.col("route_short_name").cast(pl.Utf8).str.strip_chars().replace("", None) if "route_short_name" in routes.collect_schema().names() else pl.lit(None, pl.Utf8)
+        line = pl.coalesce(name, pl.col("route_id").cast(pl.Utf8).str.replace(_FILE_SUFFIX.pattern, "")).alias("line")
+        t = t.join(routes.select("route_id", "route_type", line).unique("route_id").collect(), on="route_id", how="left").drop("route_id")
     sigs = trip_signatures(stop_times, stops).join(t, on="trip_id", how="left")
     if "route_type" in sigs.columns:
         sigs = sigs.with_columns((pl.col("sig") + "#" + pl.col("route_type").cast(pl.Utf8).fill_null("")).alias("sig"))
@@ -234,12 +239,12 @@ def dedupe_trips(
     helpers = {t for t in info if t.rsplit("_", 1)[0] in origins}
     alive = [e for e in entries if e["_alive"]]
     sched = [r for r in info.values() if r["trip_id"] not in freq_trips and r["trip_id"] not in helpers and r["first_dep"] is not None]
-    win_by_sig: Dict[str, List[dict]] = {}
+    win_by_sig: Dict[tuple, List[dict]] = {}
     for e in alive:
         if e["trip_id"] in info:
-            win_by_sig.setdefault(info[e["trip_id"]]["sig"], []).append(e)
+            win_by_sig.setdefault((info[e["trip_id"]]["sig"], info[e["trip_id"]].get("line")), []).append(e)
     for r in sched:
-        for e in win_by_sig.get(r["sig"], ()):
+        for e in win_by_sig.get((r["sig"], r.get("line")), ()):
             if e["start_time"] <= r["first_dep"] < e["end_time"] and svc.same_service(r["service_id"], info[e["trip_id"]]["service_id"]):
                 drop_trips.add(r["trip_id"])
                 report["scheduled_in_frequency"] += 1

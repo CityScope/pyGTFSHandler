@@ -1,13 +1,16 @@
 """Stop patterns of a ``Feed`` and removal of the service that several of its feeds publish."""
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 from datetime import date
 
 import polars as pl
 
 from ..utils import io
 from ..utils.feed_conflicts import feed_conflicts, repeated_trips, same_times
-from ..utils.one_service import PAIR, compare_agencies, service_groups
+from ..utils.departures import PAIR
+from ..utils.feed_metadata import own_contacts, route_extents, source_kinds
+from ..utils.one_service import compare_agencies, service_groups
 from ..utils.run_matching import removed_runs
 from ..utils.stop_patterns import SAME, near_stations, stop_patterns
 
@@ -30,6 +33,8 @@ class FeedPatternMixin:
 
     _near_stations: pl.DataFrame | None = None   # set at load when there are several feeds
     agency_pairs: pl.DataFrame | None = None
+    known_agencies: dict[tuple[str, str], bool] | None = None   # {(agency, agency): one service or not}
+    may_compete: Callable[[str], Collection[str]] | None = None   # feed folder -> route ids that may have competitors
 
     def _pattern_calls(self, *columns: str) -> pl.LazyFrame:
         """``trip_id``, ``stop_sequence``, ``station`` (parent station, or the stop) and the ``columns`` of every call."""
@@ -50,7 +55,7 @@ class FeedPatternMixin:
         self.trips.lf = self.trips.lf.drop("direction_id", "stop_pattern_id", strict=False).join(found, on="trip_id", how="left")
 
     def _agencies(self) -> pl.DataFrame:
-        """``route_id``, ``agency`` (name; id if unnamed) and ``line`` (short name, else long name) of every route."""
+        """``route_id``, ``agency`` (name; id if unnamed), ``line`` (short name, else long name) and ``agency_ref`` (id in the file) of every route."""
         names = []
         for i, folder in enumerate(self.gtfs_dir):
             path = io.search_file(folder, "agency.txt")
@@ -60,12 +65,12 @@ class FeedPatternMixin:
             table = table.with_columns(pl.lit(None, pl.Utf8).alias("agency_id")) if "agency_id" not in table.collect_schema().names() else table
             names += [(i, a or "", n) for a, n in table.select(pl.col("agency_id", "agency_name").cast(pl.Utf8).str.strip_chars()).collect().iter_rows()]
         agencies = pl.DataFrame(names, schema={"file_id": pl.Int64, "_agency": pl.Utf8, "name": pl.Utf8}, orient="row").unique(["file_id", "_agency"], keep="first", maintain_order=True)
-        first = agencies.unique("file_id", keep="first", maintain_order=True).select("file_id", pl.col("name").alias("_first"))
+        first = agencies.unique("file_id", keep="first", maintain_order=True).select("file_id", pl.col("name").alias("_first"), pl.col("_agency").alias("_first_id"))
         routes = self.routes.lf.collect()
         text = [pl.col(c).cast(pl.Utf8).str.strip_chars().fill_null("") if c in routes.columns else pl.lit("") for c in ("agency_id", "route_short_name", "route_long_name")]
         routes = routes.select("route_id", pl.col("file_id").cast(pl.Int64), text[0].str.replace(r"_file_\d+$", "").alias("_agency"), pl.when(text[1] != "").then(text[1]).otherwise(text[2]).alias("line"))
         routes = routes.join(agencies, on=["file_id", "_agency"], how="left").join(first, on="file_id", how="left")
-        return routes.select("route_id", pl.coalesce("name", "_first", "_agency").alias("agency"), "line").unique("route_id")
+        return routes.select("route_id", pl.coalesce("name", "_first", "_agency").alias("agency"), "line", pl.when(pl.col("_agency") != "").then("_agency").otherwise(pl.col("_first_id")).alias("agency_ref")).unique("route_id")
 
     def _drop_feed_conflicts(self, day: date) -> set:
         """Remove, among the trips of ``day``, the service that another feed publishes better.
@@ -84,42 +89,65 @@ class FeedPatternMixin:
         services = self.calendar.get_services_in_date(day)
         on_day = self.trips.lf.filter(pl.col("service_id").is_in(list(services)))
         rows = _service_rows(on_day, self.stop_times.lf, self.stop_times.frequencies)
-        rows = rows.join(on_day.select("trip_id", "route_id").collect(), on="trip_id").join(self._agencies(), on="route_id", how="left").with_columns(pl.col("agency", "line").fill_null(""))
+        rows = rows.join(on_day.select("trip_id", "route_id").collect(), on="trip_id").join(self._agencies(), on="route_id", how="left").with_columns(pl.col("agency", "line", "agency_ref").fill_null(""))
         calls = self._pattern_calls("departure_time").rename({"departure_time": "time"}).with_columns(pl.col("time").cast(pl.Float64)).collect().join(rows.select("trip_id").unique(), on="trip_id", how="semi")
         calls = calls.sort("trip_id", "stop_sequence")
         near = self._near_stations if self._near_stations is not None else pl.DataFrame(schema={"station": pl.Utf8, "other": pl.Utf8})
         single = rows.filter(pl.col("runs") == 1).select("trip_id", "file_id", pl.col("stop_pattern_id").str.split("_").list.first().alias("mode")).unique("trip_id")
         same = same_times(calls.join(single, on="trip_id"), near, SAME)
-        trips = rows.unique("trip_id").join(calls.group_by("trip_id").agg(pl.col("station").n_unique().alias("n")), on="trip_id")
-        self.agency_pairs = compare_agencies(trips, same, calls, near, SAME)
+        trips = rows.unique("trip_id").with_columns(pl.col("route_id").str.replace(r"_file_\d+$", "").alias("route_ref"))
+        times = calls.unique(["trip_id", "station"], keep="first", maintain_order=True).group_by("trip_id", maintain_order=True).agg(pl.col("station").alias("stations"), pl.col("time").alias("times"))
+        others = dict(near.group_by("station").agg("other").iter_rows())
+        self.agency_pairs = self._compare_agencies(trips, times, others)
         rows = rows.join(service_groups(trips, self.agency_pairs), on=["stop_pattern_id", "file_id", "agency"], how="left")
         self.feed_conflicts = feed_conflicts(rows)
-        gone = self._worse_runs(rows, calls, near)
+        runs = {t: dict(zip(s, m)) for t, s, m in times.iter_rows()}
+        gone = self._worse_runs(rows, calls, near, runs, others)
         gone += repeated_trips(self._not_competing(same.filter(~pl.col("trip_id").is_in(gone) & ~pl.col("other").is_in(gone)), trips))
         key = ["stop_pattern_id", "service", "file_id"]
         removed = rows.filter(pl.col("trip_id").is_in(gone)).group_by(key).agg(pl.col("runs").sum().alias("n_removed"))
         self.feed_conflicts = self.feed_conflicts.join(removed, on=key, how="left").with_columns(pl.col("n_removed").fill_null(0.0)).sort(key)
         if gone:
-            stay = ~pl.col("trip_id").is_in(gone)
-            self.trips.lf = self.trips.lf.filter(stay)
-            self.stop_times.lf = self.stop_times.lf.filter(stay)
-            if self.stop_times.frequencies is not None:
-                self.stop_times.frequencies = self.stop_times.frequencies.filter(stay)
+            self._drop_trips(gone)
         return set(gone)
+
+    def _compare_agencies(self, trips: pl.DataFrame, times: pl.DataFrame, others: dict) -> pl.DataFrame:
+        """``one_service.compare_agencies`` with the contacts and route lengths of the files.
+
+        Args:
+            trips: One row per trip, with ``agency``, ``line``, ``runs`` and the ids.
+            times: ``trip_id``, ``stations``, ``times``.
+            others: ``{station: stations taken as the same one}``.
+        """
+        files = trips.filter(pl.col("file_id").n_unique().over("stop_pattern_id") > 1)["file_id"].unique().to_list()
+        contacts = {(f, name): c for f in files for name, c in own_contacts(self.gtfs_dir[f]).items()}
+        lengths = [(f, route, km) for f in files for route, km in route_extents(self.gtfs_dir[f]).items()]
+        km = pl.DataFrame(lengths, schema={"file_id": trips.schema["file_id"], "route_ref": pl.Utf8, "km": pl.Float64}, orient="row")
+        routes = trips.join(km, on=["file_id", "route_ref"], how="left").join(times, on="trip_id").with_columns(self._allowed(files).alias("allowed"))
+        kinds = {(f, name): kind for f in files for name, kind in source_kinds(self.gtfs_dir[f]).items()}
+        return compare_agencies(trips, routes, others, SAME, self.known_agencies, contacts, kinds)
+
+    def _allowed(self, files: list) -> pl.Expr:
+        """Whether the route of a trip of the ``files`` may have competitors (``may_compete``)."""
+        if self.may_compete is None:
+            return pl.lit(True)
+        return pl.any_horizontal(pl.lit(False), *((pl.col("file_id") == f) & pl.col("route_ref").is_in(sorted(map(str, self.may_compete(str(self.gtfs_dir[f]))))) for f in files))
 
     def _not_competing(self, same: pl.DataFrame, trips: pl.DataFrame) -> pl.DataFrame:
         """The pairs ``same`` without those of two agencies that compete."""
         who = trips.select("trip_id", "file_id", "agency")
         named = same.join(who, on="trip_id").join(who.rename({"trip_id": "other", "file_id": "other_file", "agency": "other_agency"}), on="other")
-        return named.join(self.agency_pairs.filter(~pl.col("one")), on=PAIR, how="anti").select(same.columns)
+        return named.join(self.agency_pairs.filter((pl.col("competing").list.len() > 0) & (pl.col("patterns").list.len() == 0)), on=PAIR, how="anti").select(same.columns)
 
-    def _worse_runs(self, rows: pl.DataFrame, calls: pl.DataFrame, near: pl.DataFrame) -> list:
+    def _worse_runs(self, rows: pl.DataFrame, calls: pl.DataFrame, near: pl.DataFrame, runs: dict, others: dict) -> list:
         """The trips to remove in the patterns of ``self.feed_conflicts``.
 
         Args:
             rows: Result of :func:`_service_rows`, with ``service``.
             calls: ``trip_id``, ``station``, ``time`` (s), in order.
             near: ``station``, ``other``: stations taken as the same one.
+            runs: ``{trip: {station: time (s)}}``.
+            others: ``near`` as ``{station: stations}``.
 
         Returns:
             The trip ids.
@@ -131,9 +159,6 @@ class FeedPatternMixin:
         windows = part.filter("_windows").with_columns(pl.concat_str("stop_pattern_id", pl.col("service").cast(pl.Utf8), separator="|").alias("stop_pattern_id"))
         gone = self._served_by(*(windows.filter(k).select("trip_id", "stop_pattern_id").unique() for k in (~pl.col("kept"), pl.col("kept"))), calls, near)
         part = part.filter(~pl.col("_windows"))
-        times = calls.join(part.select("trip_id"), on="trip_id", how="semi").unique(["trip_id", "station"], keep="first", maintain_order=True)
-        runs = {t: dict(zip(s, m)) for t, s, m in times.group_by("trip_id", maintain_order=True).agg("station", "time").iter_rows()}
-        others = dict(near.group_by("station").agg("other").iter_rows())
         for _, way in part.sort("trip_id").group_by(*key, "direction_id", maintain_order=True):
             lost, kept = (way.filter(k)["trip_id"].to_list() for k in (~pl.col("kept"), pl.col("kept")))
             if lost and kept:

@@ -288,7 +288,7 @@ Defines headway-based service (a trip template repeated every N seconds within a
 |---|---|
 | `exact_times` | `0` = frequency-based (approximate), `1` = schedule-based (exact departures at the headway interval) |
 
-**Used by pyGTFSHandler**: `trip_id`, `start_time`, `end_time`, `headway_secs` **(used, all mandatory)**. See [Frequency Expansion](methodology/frequencies.md) for the full headway-correction and trip-expansion algorithm (`models/frequencies.py`), including midnight-crossing windows and the heuristic that auto-detects headways mistakenly given in minutes instead of seconds.
+**Used by pyGTFSHandler**: `trip_id`, `start_time`, `end_time`, `headway_secs` **(used, all mandatory)**. See [Frequency Expansion](methodology/frequencies.md) for the full headway-correction and trip-expansion algorithm (`models/frequencies.py`), including midnight-crossing windows. Headways given in minutes are corrected (`utils/headway_units.py`): if a feed has a value under 20, its values under 60 are minutes; with a median under 120, all of them are. Rows without a positive headway are left out.
 
 ---
 

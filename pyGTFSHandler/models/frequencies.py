@@ -21,6 +21,7 @@ from ..utils import gtfs_checker
 from ..utils import io
 from ..utils.time_parsing import normalize_time_expr, SECS_PER_DAY
 from ..utils import geo_polars
+from ..utils.headway_units import headway_seconds
 from ..utils.timetabled_frequencies import is_timetable
 
 from typing import TYPE_CHECKING
@@ -401,41 +402,20 @@ class FrequenciesMixin:
         return result.lazy()
 
     def _fix_headway(self, frequencies: pl.LazyFrame) -> pl.LazyFrame:
-        """
-        Corrects `headway_secs` values that are likely in minutes instead of seconds.
-
-        Some GTFS feeds incorrectly state headway in minutes. This method identifies
-        feeds where any headway is suspiciously low (e.g., < 20) and multiplies all
-        headways for that feed by 60.
+        """Headways in seconds (:func:`headway_seconds`); rows without a headway are dropped, with a warning for the feeds changed.
 
         Args:
-            frequencies (pl.LazyFrame): The frequencies LazyFrame.
+            frequencies: The frequencies.
 
         Returns:
-            pl.LazyFrame: Frequencies LazyFrame with corrected `headway_secs`.
+            The frequencies with ``headway_secs`` in seconds.
         """
-        suspicious_names: List[str] = (
-            frequencies.filter(pl.col("headway_secs") < 20)
-            .select("gtfs_name")
-            .unique()
-            .collect()
-            .get_column("gtfs_name")
-            .to_list()
-        )
-
-        if suspicious_names:
-            warnings.warn(
-                f"GTFS files with possibly incorrect 'headway_secs' (likely in minutes instead of seconds): {suspicious_names}"
-            )
-
-        frequencies = frequencies.with_columns(
-            pl.when(pl.col("gtfs_name").is_in(suspicious_names))
-            .then(pl.col("headway_secs") * 60)
-            .otherwise(pl.col("headway_secs"))
-            .alias("headway_secs")
-        )
-
-        return frequencies
+        kind = frequencies.collect_schema()["headway_secs"]
+        table = frequencies.with_columns(pl.col("headway_secs").cast(pl.Float64, strict=False).alias("_given"), headway_seconds(feed="gtfs_name")).collect()
+        changed = table.filter((pl.col("_given") != pl.col("headway_secs")) | pl.col("headway_secs").is_null())["gtfs_name"].unique().to_list()
+        if changed:
+            warnings.warn(f"frequencies.txt with headways in minutes or without a headway: {changed}")
+        return table.filter(pl.col("headway_secs").is_not_null()).with_columns(pl.col("headway_secs").cast(kind)).drop("_given").lazy()
 
     def _frequencies_midnight_crossing(self, frequencies: pl.LazyFrame) -> pl.LazyFrame:
         """

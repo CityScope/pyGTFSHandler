@@ -32,6 +32,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from ...utils.headway_units import pandas_headway_seconds
 from ...utils.timetabled_frequencies import folder_is_timetable
 from .osm_extract import OsmData
 
@@ -143,6 +144,8 @@ def route_service_table(feed_dirs: Iterable, day: Optional[date] = None) -> pd.D
         else:
             first = {}
         fq = _read(fd, "frequencies.txt") if not folder_is_timetable(fd) else pd.DataFrame()
+        if len(fq):
+            fq = fq.assign(headway_secs=pandas_headway_seconds(fq["headway_secs"])).dropna(subset=["headway_secs"])
         fq_by_trip = {}
         for r in fq.itertuples():
             fq_by_trip.setdefault(r.trip_id, []).append((_sec(r.start_time), _sec(r.end_time), int(float(r.headway_secs))))

@@ -218,3 +218,23 @@ def test_different_modes_with_the_same_stops_and_times_are_not_one_service():
     same = pl.DataFrame({"route_id": ["RB", "RR"], "route_type": [3, 3]}).lazy()
     t, *_ = dedupe_trips(trips, st, _stops(), None, CAL, single_day=True, routes=same)
     assert _ids(t) == ["bus"]
+
+
+def _two_lines(names):
+    """Two routes whose trips have the same stations and overlapping frequencies."""
+    trips = pl.DataFrame({"trip_id": ["F1", "F2"], "service_id": ["A", "A"], "route_id": ["R3", "R4"]}).lazy()
+    st = _times([("F1", ["S1a", "S2"], 0), ("F2", ["S1b", "S2"], 0)])
+    routes = pl.DataFrame({"route_id": ["R3", "R4"], "route_type": [3, 3], "route_short_name": names}).lazy()
+    freq = _freq([("F1", 28_800, 36_000, 1200), ("F2", 28_800, 43_200, 1800)])
+    return dedupe_trips(trips, st, _stops(), freq, CAL, routes=routes)
+
+
+@pytest.mark.parametrize("names", [["L3", "L4"], [None, None], ["", ""]])
+def test_frequencies_of_two_lines_are_both_kept(names):
+    t, _, f, rep = _two_lines(names)
+    assert _ids(t) == ["F1", "F2"] and f.collect()["headway_secs"].sort().to_list() == [1200, 1800]
+    assert rep["frequencies_joined"] == 0
+
+
+def test_frequencies_of_two_routes_of_one_line_are_joined():
+    assert _ids(_two_lines(["L3", "L3"])[0]) == ["F1"]

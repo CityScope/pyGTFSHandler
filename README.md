@@ -28,7 +28,7 @@ Documentation and API reference: https://cityscope.github.io/pyGTFSHandler/
 - Date-range, time-range, `route_type`, and id-based filtering.
 - Expansion of `frequencies.txt`-defined trips into concrete departures.
 - Stop patterns, `direction_id` from them, and speed and headway at stops and edges.
-- Several feeds: the same line kept once, a service day per feed, feeds that can share a day.
+- Several feeds: a service that two feeds publish is counted once, competitors stay; a service day per feed, feeds that can share a day.
 - Interactive Leaflet route maps.
 - Downloaders for the [Mobility Database](https://mobilitydatabase.org/), [TransitLand](https://www.transit.land/), and Spain's NAP open-data portal (with room to add more sources).
 

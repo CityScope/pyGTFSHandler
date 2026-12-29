@@ -15,6 +15,8 @@ from typing import Optional, Sequence
 
 import numpy as np
 import pandas as pd
+
+from .utils.headway_units import pandas_headway_seconds
 from .utils.timetabled_frequencies import folder_is_timetable
 
 WEEKDAYS = (1, 2, 3)     # Tuesday to Thursday
@@ -40,6 +42,12 @@ def _seconds(c: pd.Series) -> pd.Series:
     return c.str.split(":").map(lambda v: int(v[0]) * 3600 + int(v[1]) * 60 + int(v[2]))
 
 
+def _frequency_runs(f: pd.DataFrame) -> pd.Series:
+    """Departures of each trip of ``frequencies.txt``; rows without a headway are left out."""
+    runs = (_seconds(f["end_time"]) - _seconds(f["start_time"])) / pandas_headway_seconds(f["headway_secs"])
+    return runs.dropna().groupby(f["trip_id"]).sum()
+
+
 def services_on(feed: Path, days: Sequence[pd.Timestamp]) -> list:
     """The set of service ids that run on each day (``calendar.txt`` and the additions and removals of ``calendar_dates.txt``)."""
     feed = Path(feed)
@@ -62,7 +70,7 @@ def trips_per_day(feed: Path, days: Sequence[pd.Timestamp]) -> np.ndarray:
     if _has(feed / "frequencies.txt") and not folder_is_timetable(feed):
         f = _read(feed / "frequencies.txt")
         if len(f):
-            runs = ((_seconds(f["end_time"]) - _seconds(f["start_time"])) / f["headway_secs"].astype(float)).groupby(f["trip_id"]).sum()
+            runs = _frequency_runs(f)
             t["n"] = t["trip_id"].map(runs).fillna(1.0)
     n = t.groupby("service_id")["n"].sum()
     return np.array([n.reindex(list(on)).sum() for on in services_on(feed, days)], float)
@@ -114,7 +122,7 @@ def _departures(feed: Path) -> pd.DataFrame:
     if _has(feed / "frequencies.txt") and not folder_is_timetable(feed):
         f = _read(feed / "frequencies.txt")
         if len(f):
-            runs = ((_seconds(f["end_time"]) - _seconds(f["start_time"])) / f["headway_secs"].astype(float)).groupby(f["trip_id"]).sum()
+            runs = _frequency_runs(f)
             out["n"] = t["trip_id"].map(runs).fillna(1.0)
             return out      # trips repeated by headway have no departures of their own to compare
     if _has(feed / "stop_times.txt"):
