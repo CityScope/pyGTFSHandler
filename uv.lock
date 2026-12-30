@@ -6,10 +6,10 @@ resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
     "python_full_version >= '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'win32'",
-    "python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform == 'emscripten'",
-    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version >= '3.12' and python_full_version < '3.14' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'win32'",
+    "python_full_version < '3.12' and sys_platform == 'emscripten'",
     "python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -1534,7 +1534,7 @@ wheels = [
 [[package]]
 name = "fancymaps"
 version = "0.1.0"
-source = { git = "https://github.com/CityScope/fancymaps.git#27fc004928f7dea49a92f0ea419b969a0dcc1a2a" }
+source = { git = "https://github.com/CityScope/fancymaps.git#4cb6888d446826569505118f078d4aeaa0184000" }
 dependencies = [
     { name = "branca" },
     { name = "folium" },
@@ -1847,7 +1847,7 @@ wheels = [
 [[package]]
 name = "geohierarchy"
 version = "1.0.0"
-source = { git = "https://github.com/CityScope/geohierarchy.git#66e7b777596fa490734256580f2ce3484b88af77" }
+source = { git = "https://github.com/CityScope/geohierarchy.git#afb8f797dc3b14e269070219f116dd7a0499dec6" }
 dependencies = [
     { name = "fiona" },
     { name = "geopandas" },
@@ -5018,7 +5018,7 @@ wheels = [
 [[package]]
 name = "pygeofeatures"
 version = "0.1.0"
-source = { git = "https://github.com/CityScope/pyGeoFeatures.git#c6d8a4b32db627eea4cce2e563d53c8d609adf2a" }
+source = { git = "https://github.com/CityScope/pyGeoFeatures.git#a48e768a54509277ae66822bfa33b2e6412218f5" }
 dependencies = [
     { name = "duckdb" },
     { name = "geohierarchy" },
