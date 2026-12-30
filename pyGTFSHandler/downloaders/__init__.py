@@ -16,7 +16,7 @@ Shared helpers are in ``downloaders.utils``, country-specific ones in that count
 import importlib
 import pkgutil
 
-#: the packages of the countries (and ``osm``) that are installed, each imported as ``downloaders.<country>``
+#: the packages of the countries that are installed, each imported as ``downloaders.<country>``
 COUNTRIES = sorted(m.name for m in pkgutil.iter_modules(__path__) if m.ispkg and m.name != "utils")
 for _name in COUNTRIES:
     importlib.import_module(f"{__name__}.{_name}")

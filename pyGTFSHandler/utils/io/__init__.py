@@ -45,6 +45,9 @@ from .gtfs_files import (  # noqa: F401
 from .preprocess import (  # noqa: F401
     preprocess_gtfs,
 )
+from .restore import (  # noqa: F401
+    restore_feeds,
+)
 from .trip_filters import (  # noqa: F401
     service_and_route_ids_for_trips,
     trip_ids_touching_stops,

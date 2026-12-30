@@ -6,6 +6,7 @@ real network access.
 """
 
 import os
+import time
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
@@ -113,3 +114,32 @@ def test_download_feeds_unzips_and_removes_zip(tmp_path):
     assert os.path.isdir(paths[0])
     assert os.path.isfile(os.path.join(paths[0], "stops.txt"))
     assert all(not f.endswith(".zip") for f in os.listdir(str(download_folder)))
+
+
+def test_certificate_is_checked_unless_asked(tmp_path):
+    with _mock_streaming_get() as mock_get:
+        download_feeds([_feed()], str(tmp_path / "a"), unzip=False)
+        assert mock_get.call_args.kwargs["verify"] is True
+        download_feeds([_feed()], str(tmp_path / "b"), unzip=False, allow_insecure=True)
+        assert mock_get.call_args.kwargs["verify"] is False
+
+
+def test_calls_to_one_host_are_spaced(tmp_path):
+    with _mock_streaming_get():
+        start = time.monotonic()
+        download_feeds([_feed("a"), _feed("b"), _feed("c")], str(tmp_path), unzip=False)
+    assert time.monotonic() - start >= 0.99
+
+
+def test_colliding_cut_names_stay_apart_and_old_files_are_found(tmp_path):
+    a = _feed("feed-number-1", download_url="https://example.com/1.zip")
+    b = _feed("feed-number-2", download_url="https://example.com/2.zip")
+    old = tmp_path / "feed-numbe_name_prov.zip"
+    old.write_bytes(b"old")
+    with _mock_streaming_get() as mock_get:
+        first = download_feeds([a], str(tmp_path), unzip=False)
+        assert first == [str(old)] and mock_get.call_count == 0
+        second = download_feeds([b], str(tmp_path), unzip=False)
+        assert second != first and mock_get.call_count == 1
+        assert download_feeds([b, a], str(tmp_path), unzip=False) == second + first
+        assert mock_get.call_count == 1

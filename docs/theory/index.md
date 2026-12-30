@@ -9,4 +9,5 @@ Formulas behind pyGTFSHandler. Code details: [Methodology](../methodology/index.
 - [Speed](speed.md)
 - [Directions](directions.md)
 - [Stop patterns and feeds](stop-patterns.md)
+- [Stop opening dates](stop-dates.md)
 - [References](references.md)

@@ -15,7 +15,7 @@ Command line (omit ``--osm`` to check only the feeds):
 
     python -m pyGTFSHandler.downloaders.utils.coverage_check --feeds gtfs/feedA gtfs/feedB --bbox S W N E --osm streets/region.osm.pbf --cache cache/osm/coverage_check --out report.json
 
-OSM is read from a downloaded ``.osm.pbf`` (``osm_extract.py``), not Overpass, which is not meant for
+OSM is read from a downloaded ``.osm.pbf`` (``pygeofeatures.transport.transit_lines.OsmData``), not Overpass, which is not meant for
 metro-area queries; the parsed result is cached per file and box.
 """
 from __future__ import annotations
@@ -34,12 +34,14 @@ import pandas as pd
 
 from ...utils.headway_units import pandas_headway_seconds
 from ...utils.timetabled_frequencies import folder_is_timetable
-from .osm_extract import OsmData
+from pygeofeatures.transport.transit_lines import OsmData
 
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # annotations only
     import os
+
+    import geopandas as gpd
 
 #: GTFS route_type -> family used by the rules (extended route types are folded by `_family`)
 _RAIL = {"metro": 1, "tram": 0, "rail": 2}
@@ -455,6 +457,40 @@ def run_check(feed_dirs: Sequence, bbox: Sequence[float], *, osm_pbf: str | os.P
         rep["osm_interval_conflicts"] = osm_interval_conflicts(table, osm.routes).to_dict("records")
         rep["osm_stations_missing_from_feeds"] = missing_osm_stations(feed_dirs, osm).to_dict("records")
     rep["summary"] = {k: (len(v) if isinstance(v, list) else v) for k, v in rep.items() if k not in ("feeds",)}
+    return rep
+
+
+def add_underserved(rep: dict, cells_file: str | os.PathLike, area: gpd.GeoDataFrame, feed_dirs: Sequence, *, osm_pbf: str | os.PathLike = None,
+                    bbox: Optional[Sequence[float]] = None, cache: Optional[Path] = None) -> dict:
+    """Add ``underserved_clusters`` to a report of :func:`run_check`, from a table of H3 cells with their level of service.
+
+    Args:
+        rep: The report, changed in place.
+        cells_file: Parquet with ``h3_cell``, ``level_of_service`` and ``population``.
+        area: Only cells inside it (EPSG:4326).
+        feed_dirs: Unzipped GTFS folders.
+        osm_pbf: Optional ``.osm.pbf``: adds what OSM has in each cluster.
+        bbox: ``(south, west, north, east)``, as given to :func:`run_check`; needed with ``osm_pbf``.
+        cache: Folder for the parsed-OSM cache.
+
+    Returns:
+        The report.
+    """
+    import geopandas as gpd
+    import h3
+
+    d = pd.read_parquet(cells_file)
+    ll = np.array([h3.cell_to_latlng(x) for x in d.h3_cell])
+    d["lat"], d["lon"] = ll[:, 0], ll[:, 1]
+    pts = gpd.GeoDataFrame(d, geometry=gpd.points_from_xy(d.lon, d.lat), crs=4326)
+    pts = pts[pts.within(area.geometry.union_all())]
+    pts["score"] = pts["level_of_service"]
+    clusters = underserved_clusters(pts, stops=feed_stops(feed_dirs))
+    if osm_pbf:
+        osm = OsmData(osm_pbf, bbox, cache)   # cached by run_check
+        for c in clusters:
+            c["osm"] = cluster_context(c["bbox"], osm)
+    rep["underserved_clusters"] = clusters
     return rep
 
 

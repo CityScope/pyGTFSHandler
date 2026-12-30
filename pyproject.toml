@@ -6,7 +6,7 @@ authors = [
 ]
 description = "Handle GTFS files fast in python"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 license = "EUPL-1.2"
 
 dependencies = [
@@ -37,7 +37,7 @@ gpu = ["cupy-cuda12x>=13.0"]
 # and point TRANSITLOS_RAPIDS_PYTHON at that environment's python; the pipeline calls it in a subprocess only when it exists.
 rapids = ["cudf-cu12", "cugraph-cu12"]
 geocoding = ["geopy>=2.4.1"]
-osm = ["osmium>=4.0"]   # osm_extract: read route relations / stations from a downloaded .osm.pbf
+osm = ["osmium>=4.0"]   # coverage_check: read route relations and stations of a downloaded .osm.pbf
 plot = [
     "matplotlib>=3.8",
     "contextily>=1.6.0",

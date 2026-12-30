@@ -46,5 +46,5 @@ def test_download_feeds_delegates_to_shared_helper(tmp_path):
         mock_download.return_value = ["/some/path"]
         result = downloader.download_feeds(feeds, str(tmp_path), overwrite=True, unzip=False)
 
-    mock_download.assert_called_once_with(feeds, str(tmp_path), overwrite=True, unzip=False)
+    mock_download.assert_called_once_with(feeds, str(tmp_path), overwrite=True, unzip=False, allow_insecure=False)
     assert result == ["/some/path"]

@@ -10,6 +10,7 @@
 - ``colors``: route colours.
 - ``processing_helpers``, ``plot_helpers``: post-processing, static plots, simple folium maps.
 - ``stack_gtfs``: merge successive publications of one agency (``Feed`` treats each path as its own feed).
+- ``stop_dates``: opening dates of stops from dated stations and roads.
 
 The interactive ``route_map`` is in ``pyGTFSHandler.maps``.
 """

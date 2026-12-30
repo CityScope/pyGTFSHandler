@@ -151,6 +151,7 @@ nav:
       - Speed: theory/speed.md
       - Directions: theory/directions.md
       - Stop patterns and feeds: theory/stop-patterns.md
+      - Stop opening dates: theory/stop-dates.md
       - Algorithms:
           - methodology/index.md
           - Calendar: methodology/calendar.md

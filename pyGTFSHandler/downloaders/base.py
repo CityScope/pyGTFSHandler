@@ -40,6 +40,9 @@ class BaseGTFSDownloader(ABC):
     #: `GTFSFeedMetadata.source` this downloader produces.
     SOURCE_NAME: str = ""
 
+    #: Set to True to download from servers with a broken certificate.
+    allow_insecure: bool = False
+
     def __init__(self, api_key: Optional[str] = None) -> None:
         """Initialize the downloader with an API key.
 
@@ -90,5 +93,5 @@ class BaseGTFSDownloader(ABC):
             extracted folders if `unzip` is True).
         """
         return download_feeds(
-            feeds, download_folder, overwrite=overwrite, unzip=unzip
+            feeds, download_folder, overwrite=overwrite, unzip=unzip, allow_insecure=self.allow_insecure
         )

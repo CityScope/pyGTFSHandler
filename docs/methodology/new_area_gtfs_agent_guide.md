@@ -55,7 +55,7 @@ Use the first that works, and say which one in the feed's `ASSUMED.md`:
    (`TransitLOSStudies/city_science_network/china/GTFS_PLAYBOOK.md`): times come from distance and a researched speed,
    headways from timetables or fleets.
 3. **OpenStreetMap route relations** (stop order, geometry, `ref`, sometimes `interval` and `opening_hours`): read the
-   downloaded extract with `downloaders/utils/osm_extract.OsmData`, not Overpass.
+   downloaded extract with `pygeofeatures.transport.transit_lines.OsmData`, not Overpass.
 4. **Fleets** (registers, tenders, press notes): headway = round trip / vehicles in service
    (`downloaders/utils/fleet_frequency.py`, method in section 8).
 5. **Aggregators** (Moovit, treep, Rome2Rio, Wikipedia line tables): names, stops, intervals when nothing official
@@ -142,7 +142,7 @@ missing, where to look, how to build it, and how to record it. Never invent data
 |---|---|
 | `pyGTFSHandler.downloaders.utils.coverage_check` (`python -m pyGTFSHandler.downloaders.utils.coverage_check --feeds F1 F2 --bbox S W N E --out report.json`) | the automatic check: flagged routes, OSM routes missing from the feeds, OSM stations without a stop, OSM `interval` conflicts. OSM comes from a **downloaded extract** (`--osm region.osm.pbf`), parsed once per file and bbox and cached. |
 | `TransitLOSStudies/city_science_network/code/check_missing_transit.py` (`python -m code.check_missing_transit <city> ...`) | the same per city-science city, plus **underserved clusters** from the last run's scores and the OSM context of each. Writes `<city>/checks/missing_transit.json`. |
-| `downloaders/utils/osm_extract.py` | `OsmData` (route relations, stations, bus stops, places of a bbox; needs `pip install osmium`, ~2.5 min for a 650 MB country extract, then cached). |
+| `pygeofeatures.transport.transit_lines.OsmData` | (route relations, stations, bus stops, places of a bbox; needs `pip install osmium`, ~2.5 min for a 650 MB country extract, then cached). |
 | `downloaders/utils/fleet_frequency.py` | fleet -> headway, fleet split, rescale, `frequencies.txt`, phase (see `section 8`). |
 | `downloaders.MobilityDatabaseDownloader`, `TransitlandDownloader`, `downloaders/spain/nap.py`, `downloaders/usa/*` | find official feeds. |
 
@@ -176,7 +176,7 @@ Download the region's `.osm.pbf` once (`pygeofeatures.osm.fetch_extract`), then 
 3. **Third-party aggregators** (treep.app, Moovit, Rome2Rio, Citymapper pages, Wikipedia line tables): acceptable for names, stops, first/last departure and intervals when no official source exists; say so, and
    prefer a value from the operator when both exist.
 4. **OpenStreetMap**: route relations give stop order, geometry, `ref`, sometimes `interval`, `opening_hours`, `operator`. Use `type=route` relations (not `route_master`), both directions, `out geom` for the path.
-   **Do not use Overpass for metro-area queries**: read the downloaded extract (`osm_extract.OsmData`; the city-science streets folder already holds the Geofabrik `.osm.pbf` of every city). For a one-off look at a single line, the OSM website or a very small Overpass query is fine.
+   **Do not use Overpass for metro-area queries**: read the downloaded extract (`OsmData`; the city-science streets folder already holds the Geofabrik `.osm.pbf` of every city). For a one-off look at a single line, the OSM website or a very small Overpass query is fine.
 5. **Rail census**: for every study area list the OSM rail relations and stations and compare with Wikipedia's list of lines/stations -- conventional, suburban and intercity rail are the lines most often forgotten.
    Cached examples: `TransitLOSStudies/cache/osm/shanghai_rail/`.
 

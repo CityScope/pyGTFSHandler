@@ -1,12 +1,13 @@
 """Generating shapes."""
 import math
 from typing import Optional
+
 import polars as pl
+
 from ...utils import geo_polars
 
-
-
-
+#: most stop-segment pairs held at once (about 100 bytes each)
+_BLOCK_PAIRS = 20_000_000
 
 
 def _mean_neighbour_points(stop_shapes: pl.LazyFrame) -> pl.LazyFrame:
@@ -166,6 +167,22 @@ def _shape_segments(raw_shapes_lf: Optional[pl.LazyFrame], real_shape_ids: list)
         "seg_end_lat", "seg_end_lon", "seg_start_sequence", "seg_length_m",
     )
     return segments
+
+
+def _nearest_segments(stops: pl.DataFrame, segments: pl.DataFrame) -> pl.DataFrame:
+    """Position of each stop on its nearest segment, shapes taken in blocks of at most `_BLOCK_PAIRS` stop-segment pairs."""
+    sizes = (
+        stops.group_by("real_shape_id").len("stops")
+        .join(segments.group_by("real_shape_id").len("segments"), on="real_shape_id")
+        .sort("real_shape_id")
+        .with_columns(((pl.col("stops").cast(pl.Int64) * pl.col("segments")).cum_sum() // _BLOCK_PAIRS).alias("block"))
+        .select("real_shape_id", "block")
+    )
+    stops, segments = (t.join(sizes, on="real_shape_id", maintain_order="left").partition_by("block", as_dict=True, include_key=False) for t in (stops, segments))
+    done = [_project_on_nearest_segment(stops[b].lazy().join(segments[b].lazy(), on="real_shape_id")).collect() for b in stops]
+    if not done:
+        return pl.DataFrame(schema={"real_shape_id": pl.String, "stop_id": pl.String, "shape_pt_sequence": pl.Float64, "shape_pt_lat": pl.Float64, "shape_pt_lon": pl.Float64})
+    return pl.concat(done)
 
 
 def _project_on_nearest_segment(stops_with_segments: pl.LazyFrame) -> pl.LazyFrame:
@@ -379,18 +396,16 @@ class _ShapesGenerationMixin:
             Stop points with a fractional ``shape_pt_sequence``.
         """
         real_shape_ids = groups_with_real_shape["real_shape_id"].unique().to_list()
-        segments = _shape_segments(raw_shapes_lf, real_shape_ids)
+        segments = _shape_segments(raw_shapes_lf, real_shape_ids).collect()
 
         all_stop_rows = stops.select(
             "shape_id", "real_shape_id", "stop_id", "stop_sequence", "stop_lat", "stop_lon"
         )
         distinct_stops = all_stop_rows.select(
             "real_shape_id", "stop_id", "stop_lat", "stop_lon"
-        ).unique(["real_shape_id", "stop_id"])
+        ).unique(["real_shape_id", "stop_id"]).collect()
 
-        stops_with_segments = distinct_stops.join(segments, on="real_shape_id", how="inner")
-
-        best_segment = _project_on_nearest_segment(stops_with_segments)
+        best_segment = _nearest_segments(distinct_stops, segments).lazy()
 
         # Broadcast the once-computed nearest-segment position back out to
         # every synthetic `shape_id`/`stop_sequence` that shares this

@@ -33,12 +33,13 @@ Check `pyproject.toml` before adding a dependency.
 | `pyGTFSHandler/utils/` | `io/` (reading, repair), stop patterns, feed conflicts, dedupe, stacking, parsing |
 | `pyGTFSHandler/maps/`, `plots/` | feed maps and plots |
 | `pyGTFSHandler/cache.py` | cache folder |
-| `pyGTFSHandler/downloaders/` | `base.py`, worldwide catalogues (modules), one package per country, `osm/` |
+| `pyGTFSHandler/downloaders/` | `base.py`, worldwide catalogues (modules), one package per country |
 | `pyGTFSHandler/downloaders/utils/` | shared downloader helpers |
 | `tests/`, `tests/downloaders/` | pytest |
-| `examples/` | executed notebooks |
+| `examples/` | notebooks; git keeps them without outputs |
 | `docs/` | guides, `theory/`, `methodology/`, `gen_api.py` (API pages) |
 | `tools/check_large_files.py` | size check (pre-commit and GitHub) |
+| `tools/docs_outputs.py` | outputs of the notebooks and result pages, kept in the release `docs-outputs` |
 
 Finding and building feeds for an area: `docs/methodology/new_area_gtfs_agent_guide.md`.
 
@@ -162,7 +163,15 @@ Markdown in `docs/`, built with Material for MkDocs.
 | `docs/guide/` | how to do one thing per page, with code that runs |
 | `docs/theory/` | formulas, meaning of each symbol, assumptions, defaults, references (`references.md`) |
 | API reference | written by `docs/gen_api.py` from the docstrings; never by hand |
-| `examples/*.ipynb` | Colab badge, install cell, **Area**, **Parameters**, one short text per step with its table or plot, map, download; runs by default in Cambridge, Massachusetts; saved executed |
+| `examples/*.ipynb` | Colab badge, install cell, **Area**, **Parameters**, one short text per step with its table or plot, map, download; runs by default in Cambridge, Massachusetts; run it before the upload of its outputs |
+
+Git keeps the notebooks without outputs; the outputs and result pages are in the release `docs-outputs`, which the docs are built from.
+
+```bash
+uv tool install nbstripout && nbstripout --install   # once per clone: outputs stay on your disk, not in git
+python3 tools/docs_outputs.py fetch                  # outputs of the release, to build the docs
+python3 tools/docs_outputs.py upload                 # after running a notebook (needs `gh auth login`), before the push
+```
 
 A new page goes in `nav` of `mkdocs.yml`.
 

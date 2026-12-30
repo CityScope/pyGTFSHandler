@@ -59,9 +59,3 @@ def test_missing_osm_routes():
                         dict(id=2, route="bus", ref="2", name="b", operator="", network="", interval="", opening_hours="", from_="", to="")])
     m = cc.missing_osm_routes(table, osm)
     assert list(m["key"]) == ["2"]
-
-
-def test_parse_tags_and_nan():
-    from pyGTFSHandler.downloaders.utils.osm_extract import parse_tags
-    assert parse_tags('"ref"=>"N 22","route"=>"bus"') == {"ref": "N 22", "route": "bus"}
-    assert parse_tags(float("nan")) == {} and parse_tags(None) == {}
