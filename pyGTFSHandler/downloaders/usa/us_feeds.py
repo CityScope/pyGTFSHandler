@@ -4,8 +4,7 @@
 ``source="official"``
     Only the FTA National Transit Database weblinks (`NTDDownloader`): feeds whose link answers with a static GTFS zip.
 ``source="revised"``
-    The official list plus a revised list given by the caller (``revised_csv``; the package ships no list -- the US study keeps its own
-    in ``TransitLOSStudies/us_counties/additional_data/``): systems whose NTD link is dead, blocked, partial or points to the wrong agency
+    The official list plus a revised list given by the caller (``revised_csv``; the package ships no list): systems whose NTD link is dead, blocked, partial or points to the wrong agency
     (columns ``state, agency, ref, note``). ``ref`` is one of: a direct zip URL; a catalog id ``mdb-N`` / ``tld-N`` / ``ntd-N``
     (downloaded from the Mobility Database archive ``https://files.mobilitydatabase.org/<id>/latest.zip``); a Transitland feed id
     ``f-...`` (archived latest version through the Transitland API, key from ``TRANSITLAND_API_KEY`` or ``api_keys.json``); or

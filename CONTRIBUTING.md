@@ -6,18 +6,14 @@ For people and AI agents changing pyGTFSHandler.
 
 In: reading, checking and analysing GTFS; finding and downloading feeds; OSM stations; maps of feeds.
 
-Layers (dependencies only point down, never up or sideways):
-
-`geohierarchy` < `pygeofeatures` | `fancymaps` < `pyCensus` | `pyGTFSHandler` < `UrbanAccessAnalyzer` < `transitLOS` < `TransitLOSStudies`
+An independent package on top of `geohierarchy`, `pygeofeatures` and `fancymaps`; its code and docs name no other package of ours.
 
 | Code | Goes to |
 |---|---|
 | Areas, H3, resampling, buffers, caching, safe names | `geohierarchy` |
-| Census, land use, transit shares | `pyCensus` (never import it here, nor it us) |
+| OpenStreetMap features | `pygeofeatures` |
 | General maps | `fancymaps` |
-| Streets, isochrones, access | `UrbanAccessAnalyzer` |
-| Scores, fits, scenarios | `transitLOS` |
-| One study's code, hand-made feeds or lists | `TransitLOSStudies` |
+| Census, routing, scores, one study's code or hand-made feeds | not here |
 
 Check `pyproject.toml` before adding a dependency.
 

@@ -111,10 +111,6 @@ uv sync --extra docs
 uv run mkdocs serve   # live-reloading dev server at http://127.0.0.1:8000
 ```
 
-## Related project
-
-[`UrbanAccessAnalyzer`](https://github.com/CityScope/UrbanAccessAnalyzer) builds on `pyGTFSHandler` to compute full accessibility indicators (isochrones, POI access, public-transport quality scores) from GTFS, OSM, and population data.
-
 ## License
 
 [EUPL-1.2](LICENSE)
@@ -123,12 +119,12 @@ uv run mkdocs serve   # live-reloading dev server at http://127.0.0.1:8000
 
 pyGTFSHandler never writes into the current working directory. Its small on-disk cache (reverse-geocoding results)
 lives in `pyGTFSHandler.cache.get_cache_dir(namespace, cache_dir=None)`: explicit argument, else
-`<cache root>/pygtfshandler/<namespace>`, where the cache root is the one shared by all the packages (`geohierarchy.set_cache_root(path)`, else `$PTLOS_CACHE_DIR`, else `<tempdir>/ptlos-cache`). `pyGTFSHandler.cache.set_cache_dir(path)` or `$PYGTFSHANDLER_CACHE_DIR` moves only this package; a setting in the program beats the variables. Downloaders take explicit
+`<cache root>/pygtfshandler/<namespace>`, where the cache root is the one of `geohierarchy` (`geohierarchy.set_cache_root(path)`, else `$GEOHIERARCHY_CACHE_ROOT`, else `<tempdir>/geohierarchy-cache`). `pyGTFSHandler.cache.set_cache_dir(path)` or `$PYGTFSHANDLER_CACHE_DIR` moves only this package; a setting in the program beats the variables. Downloaders take explicit
 output folders; API keys come from arguments, environment variables or the file named by `PYGTFSHANDLER_API_KEYS_FILE`.
 
 ```python
 from geohierarchy import set_cache_root
-set_cache_root("/data/my_project/cache")   # or: export PTLOS_CACHE_DIR=/data/my_project/cache
+set_cache_root("/data/my_project/cache")   # or: export GEOHIERARCHY_CACHE_ROOT=/data/my_project/cache
 from pyGTFSHandler import Feed
 ```
 

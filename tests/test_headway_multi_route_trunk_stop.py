@@ -103,8 +103,7 @@ def test_best_mode_cannot_beat_single_branch_headway(trunk_station_feed):
 
 
 def test_add_mode_combines_branches_into_much_better_headway(trunk_station_feed):
-    """Locks in the *fix*: how="add" (mix_directions=False, transitLOS's new
-    default) combines all 3 branches' rates and should land close to the
+    """Locks in the *fix*: how="add" (mix_directions=False) combines all 3 branches' rates and should land close to the
     true combined ~6.7-minute frequency -- a real, large improvement over
     any single branch's own headway, not a marginal one."""
     result = trunk_station_feed.get_headway_at_stops(

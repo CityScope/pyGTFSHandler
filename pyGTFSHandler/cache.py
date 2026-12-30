@@ -1,4 +1,4 @@
-"""Cache-folder resolution for pyGTFSHandler (never CWD-relative): a folder of the cache root shared by all the packages (``geohierarchy.cache``)."""
+"""Cache-folder resolution for pyGTFSHandler (never CWD-relative): a folder of the cache root of geohierarchy (``geohierarchy.cache``)."""
 
 from pathlib import Path
 from typing import Optional, Union
@@ -21,7 +21,7 @@ def set_cache_dir(path: Union[str, Path]) -> Path:
 def get_cache_dir(namespace: str = "", cache_dir: Optional[Union[str, Path]] = None, create: bool = True) -> Path:
     """A pyGTFSHandler cache folder: ``cache_dir`` as given, else ``<cache root>/pygtfshandler/<namespace>``.
 
-    Order: ``set_cache_dir`` / ``geohierarchy.set_cache_root`` in the program, then ``$PYGTFSHANDLER_CACHE_DIR``, then ``$PTLOS_CACHE_DIR``, then a temporary folder.
+    Order: ``set_cache_dir`` / ``geohierarchy.set_cache_root`` in the program, then ``$PYGTFSHANDLER_CACHE_DIR``, then ``$GEOHIERARCHY_CACHE_ROOT``, then a temporary folder.
 
     Args:
         namespace: Sub-folder of ``pygtfshandler`` in the cache root.

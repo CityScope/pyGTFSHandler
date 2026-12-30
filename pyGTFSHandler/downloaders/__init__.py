@@ -8,7 +8,7 @@ Each takes an optional ``api_key`` (else its environment variable), has ``search
 - ``mobility_database_catalog.MobilityDatabaseCatalog``: the same from its public file, without a key.
 - ``transitland.TransitLandDownloader``: Transitland (https://www.transit.land).
 - ``spain.NAPDownloader``: Spain's National Access Point (https://nap.transportes.gob.es).
-- ``downloaders.<country>``: other countries; coverage in pyCensus ``docs/countries/<country>.md``.
+- ``downloaders.<country>``: other countries.
 
 Shared helpers are in ``downloaders.utils``, country-specific ones in that country's package.
 """

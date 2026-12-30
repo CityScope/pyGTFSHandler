@@ -478,7 +478,7 @@ def read_csv_lazy(
     # empty string (`""`) rather than a bare/omitted field -- polars reads
     # that as the empty string `""`, NOT null, so any downstream
     # `.is_null()`/`.fill_null()` logic (e.g. `Feed`'s `parent_station`
-    # null -> stop_id fallback, or `transitlos.transit.stops`'s equivalent) silently
+    # null -> stop_id fallback) silently
     # fails to catch it. That collapses EVERY stop lacking a real
     # `parent_station` across the WHOLE feed into one shared `""` group
     # (instead of falling back to each stop's own `stop_id`), which then

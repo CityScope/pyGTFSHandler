@@ -10,9 +10,9 @@ This page covers the whole path: search for official feeds, rebuild old ones, in
    allowed only when it is derived from a stated source and marked as an estimate.
 2. **pyGTFSHandler holds code only.** No hand-made feeds, lists, notes or calibration files under
    `pyGTFSHandler/downloaders/`. A dataset belongs in the package only when **code** builds it from a public source.
-   Feeds you assemble by hand, their `ASSUMED.md` and hand-checked lists go to the study repo
-   (`TransitLOSStudies/city_science_network/additional_data/gtfs/<city>/assumed_*`, `us_counties/additional_data/`); working notes stay local (`*.local.md`).
-3. **One feed per service** in a city's `gtfs/` folder: no backups or old copies (the pipeline loads every folder there).
+   Feeds you assemble by hand, their `ASSUMED.md` and hand-checked lists go to
+   the study's `additional_data` folder; working notes stay local (`*.local.md`).
+3. **One feed per service** in a city's `gtfs/` folder: no backups or old copies (every folder there is loaded).
 4. **API keys:** when a source needs a key you do not have, **stop and tell the user** (what to say and where the key goes:
    section 5). Never use a key found online.
 
@@ -51,8 +51,7 @@ Use the first that works, and say which one in the feed's `ASSUMED.md`:
 
 1. **Published timetables** (PDF, Excel, HTML, apps): lines, stops, first / last departure, headways. Text extraction
    first (`pdfplumber`, `pdftotext -layout`), OCR only for scans; read every sheet of a spreadsheet.
-2. **An open network dataset** (routes, stops, geometry without times), e.g. CPTOND for Chinese cities
-   (`TransitLOSStudies/city_science_network/china/GTFS_PLAYBOOK.md`): times come from distance and a researched speed,
+2. **An open network dataset** (routes, stops, geometry without times), e.g. CPTOND for Chinese cities: times come from distance and a researched speed,
    headways from timetables or fleets.
 3. **OpenStreetMap route relations** (stop order, geometry, `ref`, sometimes `interval` and `opening_hours`): read the
    downloaded extract with `pygeofeatures.transport.transit_lines.OsmData`, not Overpass.
@@ -64,7 +63,7 @@ Use the first that works, and say which one in the feed's `ASSUMED.md`:
 Write such a feed as **frequency-based GTFS** (one representative trip per direction, relative stop times,
 `frequencies.txt` with `exact_times=0`), mark everything `ASSUMED` (folder `assumed_<name>`, agency and `route_desc`
 starting with `ASSUMED`, an `ASSUMED.md` with sources and the basis of each headway), run `stagger_feed`, and keep it in
-the study repo. A service you cannot find a count for is not modelled: list it under "Known limits".
+the study's `additional_data` folder. A service you cannot find a count for is not modelled: list it under "Known limits".
 
 ## 4. Add a downloader (when code can fetch or build the data)
 
@@ -90,12 +89,12 @@ by rules alone.
 
 Hand-checked lists that complete a source (dead links replaced by hand, partial feeds to skip) are **inputs from the
 study**: the downloader takes their path as an argument (see `downloaders/usa/us_feeds.py`, whose lists live in
-`TransitLOSStudies/us_counties/additional_data/`).
+the study's `additional_data` folder).
 
 ## 5. API keys (the one standard place)
 
 Every key of every package of the project lives in **one file outside every repository**: `~/.config/ptlos/api_keys.json`,
-a JSON object `{"<key name>": "<key>"}` (permissions 600). Both pyCensus (`pygeofeatures.api_keys.resolve_api_key`) and pyGTFSHandler
+a JSON object `{"<key name>": "<key>"}` (permissions 600). Both pygeofeatures (`pygeofeatures.api_keys.resolve_api_key`) and pyGTFSHandler
 (`pyGTFSHandler.downloaders.utils.config.get_api_key`) read it. Order: a key passed as an argument, then the source's
 environment variable, then the file (`API_KEYS_FILE=<path>` points to another file). The key names are listed in
 `api_keys.example.json` at the root of each package. Never put a key in a repository, a notebook, a log or a message to anyone
@@ -141,7 +140,6 @@ missing, where to look, how to build it, and how to record it. Never invent data
 | Tool | What it does |
 |---|---|
 | `pyGTFSHandler.downloaders.utils.coverage_check` (`python -m pyGTFSHandler.downloaders.utils.coverage_check --feeds F1 F2 --bbox S W N E --out report.json`) | the automatic check: flagged routes, OSM routes missing from the feeds, OSM stations without a stop, OSM `interval` conflicts. OSM comes from a **downloaded extract** (`--osm region.osm.pbf`), parsed once per file and bbox and cached. |
-| `TransitLOSStudies/city_science_network/code/check_missing_transit.py` (`python -m code.check_missing_transit <city> ...`) | the same per city-science city, plus **underserved clusters** from the last run's scores and the OSM context of each. Writes `<city>/checks/missing_transit.json`. |
 | `pygeofeatures.transport.transit_lines.OsmData` | (route relations, stations, bus stops, places of a bbox; needs `pip install osmium`, ~2.5 min for a 650 MB country extract, then cached). |
 | `downloaders/utils/fleet_frequency.py` | fleet -> headway, fleet split, rescale, `frequencies.txt`, phase (see `section 8`). |
 | `downloaders.MobilityDatabaseDownloader`, `TransitlandDownloader`, `downloaders/spain/nap.py`, `downloaders/usa/*` | find official feeds. |
@@ -150,7 +148,7 @@ Download the region's `.osm.pbf` once (`pygeofeatures.osm.fetch_extract`), then 
 
 ### 1. Reading the report
 
-`missing_transit.json` / `report.json` keys:
+`report.json` keys:
 
 * `flagged_routes` -- routes with an `issues` list: `no_service` (defined, no weekday trips: calendar mismatch or empty route), `few_departures` (1-2 trips a day: a cut or partial timetable),
   `no_peak_service`, `slow_metro|slow_tram|slow_rail|slow_bus` (peak headway above 10 / 15 / 30 / 60 min -- metro, tram and rail rarely run that rarely in a city: **confirm against the operator's timetable**;
@@ -159,7 +157,7 @@ Download the region's `.osm.pbf` once (`pygeofeatures.osm.fetch_extract`), then 
   grouped per line, most relations first. Each is a *candidate*: it may be a renamed line, a discontinued one, a school/tourist service, or a real gap.
 * `osm_stations_missing_from_feeds` -- OSM `railway=station|halt|tram_stop` with no feed stop within 300 m. A new station, or a whole line missing.
 * `osm_interval_conflicts` -- OSM `interval` tag at least 2x shorter than the feed's headway for the same ref. Volunteer data: a reason to find the timetable, not a truth.
-* `underserved_clusters` (city-science wrapper) -- large connected groups of populated cells with score < 25. Each has `population`, `mean_score`, `bbox`, `feed_stops` (stops of all feeds inside) and `osm`
+* `underserved_clusters` (only where a study adds them from its scores) -- large connected groups of populated cells with score < 25. Each has `population`, `mean_score`, `bbox`, `feed_stops` (stops of all feeds inside) and `osm`
   (OSM bus stops, stations, route refs, places there). Interpretation:
   * many `osm_bus_stops` or `osm_route_refs`, few `feed_stops` -> **a network missing from the feeds** (find the operator's feed / build the lines);
   * many `feed_stops`, low score -> **frequency too low**: research the operator's real timetable or fleet;
@@ -176,13 +174,12 @@ Download the region's `.osm.pbf` once (`pygeofeatures.osm.fetch_extract`), then 
 3. **Third-party aggregators** (treep.app, Moovit, Rome2Rio, Citymapper pages, Wikipedia line tables): acceptable for names, stops, first/last departure and intervals when no official source exists; say so, and
    prefer a value from the operator when both exist.
 4. **OpenStreetMap**: route relations give stop order, geometry, `ref`, sometimes `interval`, `opening_hours`, `operator`. Use `type=route` relations (not `route_master`), both directions, `out geom` for the path.
-   **Do not use Overpass for metro-area queries**: read the downloaded extract (`OsmData`; the city-science streets folder already holds the Geofabrik `.osm.pbf` of every city). For a one-off look at a single line, the OSM website or a very small Overpass query is fine.
+   **Do not use Overpass for metro-area queries**: read the downloaded extract (`OsmData`). For a one-off look at a single line, the OSM website or a very small Overpass query is fine.
 5. **Rail census**: for every study area list the OSM rail relations and stations and compare with Wikipedia's list of lines/stations -- conventional, suburban and intercity rail are the lines most often forgotten.
-   Cached examples: `TransitLOSStudies/cache/osm/shanghai_rail/`.
 
 ### 3. Building the missing line
 
-The common steps (the builder is `TransitLOSStudies/city_science_network/additional_data/feed_builders/assumed_feeds/build_assumed_feeds.py`):
+The common steps:
 
 1. existence and name (a published list, relation or table); 2. stops (published coordinates, else OSM stops within 35-40 m of the path, else interpolated every ~700 m where a gap exceeds 1 km, named "(interpolated)");
 3. path (shortest path on the OSM road/rail network through the stops in order; drop an anchor that makes the path double back; reject a line whose implied speed is outside 10-40 km/h for buses -- rail and BRT have their own ranges);
@@ -209,14 +206,14 @@ The feed is built from the other sources (operator stop list, road-network path 
 ### 5. After filling
 
 1. Re-run the check; the finding must disappear or be explained (renamed, discontinued, school service, out of area).
-2. Rebuild the city (`run_all.py --full <city>` when stops/lines changed; refresh otherwise) and compare the score of the affected area.
+2. Rebuild the area and compare the score of the affected area.
 3. Append to the feed's `ASSUMED.md` (committed with the feed): what was added, sources (URL + date), estimates and their basis, **known limits** (what you looked for and did not find).
 4. Never run `git commit` / `git push` for the user; leave changes in the working tree.
 
 ### 6. Rules that always apply
 
 * Real, line-specific frequencies. Never feed medians. Fleet-derived headways: 8% maintenance + 9% spare + 10% layover.
-* One feed per service: never put backups, old versions or duplicates in `<city>/gtfs/` (the pipeline loads every folder there).
+* One feed per service: never put backups, old versions or duplicates in `<city>/gtfs/` (every folder there is loaded).
 * Quote sources with URL and date; flag every estimate; document what could not be found.
 * The check is a lead generator. A flagged route can be right (night lines, school services, genuinely rare rural lines): decide with evidence, and leave a one-line note in the feed's `ASSUMED.md` when you decide to keep a flagged route.
 
@@ -273,7 +270,7 @@ Always check that the split adds up: `sum(vehicles) == vehicles_in_service(fleet
 When a feed has plausible but generic headways (e.g. built from a stop-spacing model) and a source gives the fleet of the whole city/operator, scale **all free headways by one factor k**
 so the vehicles they imply (round trip / headway, at the 08:00 weekday peak) equal the in-service fleet. Lines whose headway is a published fact are `fixed`: keep them and subtract their
 vehicles first. `k` is limited to [0.5, 4] because a fleet figure often includes vehicles outside the scored area. The Shanghai-area calibration
-(`china/CPTOND-2025/code/calibrate_other_city_buses.py`) does this city by city with line classes (BRT-like 0.45, fast 0.75, trunk 0.85) and tier weights; read `bus_calibration.json` in the feed folder
+does this city by city with line classes (BRT-like 0.45, fast 0.75, trunk 0.85) and tier weights; read `bus_calibration.json` in the feed folder
 for the resulting k, the target and the buses implied.
 
 ### 5. Writing `frequencies.txt`

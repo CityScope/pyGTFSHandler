@@ -9,8 +9,7 @@ just counted active `service_id`s per candidate date
 date's service is actually full/typical, and one that can be dominated by
 many small/seasonal calendars while a metro area's dominant,
 highest-stop-density agency has zero calendar coverage that day at all
-(this is exactly what caused Boston/San Francisco stops to vanish -- see
-`transitlos.transit.stops.download_and_prepare_stops`'s module docstring).
+(this is exactly what caused Boston/San Francisco stops to vanish).
 """
 
 from __future__ import annotations
