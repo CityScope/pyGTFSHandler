@@ -1534,7 +1534,7 @@ wheels = [
 [[package]]
 name = "fancymaps"
 version = "0.1.0"
-source = { git = "https://github.com/CityScope/fancymaps.git#1e71bfe0f3af09c906f12fc14db40229be703f53" }
+source = { git = "https://github.com/CityScope/fancymaps.git#e97049eed755c02b06ca3d56c36ab416689c68dc" }
 dependencies = [
     { name = "branca" },
     { name = "folium" },
@@ -1847,7 +1847,7 @@ wheels = [
 [[package]]
 name = "geohierarchy"
 version = "1.0.0"
-source = { git = "https://github.com/CityScope/geohierarchy.git#355755ad5d044edc3778d9930ea05f3ba15ebdaa" }
+source = { git = "https://github.com/CityScope/geohierarchy.git#eeadabcab36fdd338e1a668060a74c2bde058d5e" }
 dependencies = [
     { name = "fiona" },
     { name = "geopandas" },
@@ -5018,7 +5018,7 @@ wheels = [
 [[package]]
 name = "pygeofeatures"
 version = "0.1.0"
-source = { git = "https://github.com/CityScope/pyGeoFeatures.git#878a0af6929352c784349a7ef22298524ae1f74a" }
+source = { git = "https://github.com/CityScope/pyGeoFeatures.git#bf4bec11471dace329e59f3c1b57d9d6284b2215" }
 dependencies = [
     { name = "duckdb" },
     { name = "geohierarchy" },
